@@ -127,6 +127,10 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
     th_pf_at_star = 0.0
     th_dec_at_star = 0.0
 
+    # BS=1 state with the same min(compute, memory) selection as the search;
+    # used for the failure diagnostic so t_page is not reported compute-only.
+    diag_bs1: tuple[float, float, float] | None = None
+
     bs_max = max(1, int(s_tp_z))
     for bs in range(1, bs_max + 1):
         # Per-session throughput at this BS
@@ -166,6 +170,8 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
             break  # cannot serve at this BS
 
         t_page = calc_t_page_vlm(sl_pf_vlm_eff, th_pf_sel, sl_dec_vlm, th_dec_sel, inp.t_ovh_vlm)
+        if bs == 1:
+            diag_bs1 = (t_page, th_pf_sel, th_dec_sel)
 
         if t_page <= inp.sla_page:
             bs_real_star = bs
@@ -184,7 +190,9 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
         # but n_repl is undefined; conservative: 1 replica per peak page
         bs_real_star = 1
         # Recompute t_page at BS=1 for diagnostic (last loop value if any)
-        if t_page_at_star == float("inf"):
+        if t_page_at_star == float("inf") and diag_bs1 is not None:
+            t_page_at_star, th_pf_at_star, th_dec_at_star = diag_bs1
+        elif t_page_at_star == float("inf"):
             th_pf_at_star = th_pf_compute_branch
             th_dec_at_star = th_dec_compute_instance
             t_page_at_star = calc_t_page_vlm(

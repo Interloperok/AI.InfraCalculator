@@ -276,7 +276,7 @@ def load_gpu_catalog_for_optimize(
 
     gpu_id_set = set(gpu_ids) if gpu_ids else None
     results: list[dict[str, Any]] = []
-    seen: set[tuple[int, float]] = set()
+    seen: set[tuple[float, float]] = set()
 
     for gpu_info in gpu_data:
         gpu_id = gpu_info.get("id", "")
@@ -316,7 +316,7 @@ def load_gpu_catalog_for_optimize(
         model_name = gpu_info.get("model_name") or "Unknown"
         full_name = f"{vendor} {model_name}".strip()
 
-        dedup_key = (int(memory_gb), round(tflops, 1))
+        dedup_key = (round(memory_gb, 1), round(tflops, 1))
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
@@ -325,7 +325,7 @@ def load_gpu_catalog_for_optimize(
             {
                 "id": gpu_id,
                 "name": full_name,
-                "memory_gb": int(memory_gb),
+                "memory_gb": memory_gb,
                 "tflops": tflops,
                 "vendor": vendor,
                 "price_usd": price_from_gpu_entry(gpu_info),
