@@ -161,4 +161,15 @@ describe("CalculatorForm required physical inputs (FLD-SZ-09, FLD-SZ-14)", () =>
     submit();
     expect(onSubmit.mock.calls[0][0].bw_gpu_gbs).toBe(3350);
   });
+
+  it.each([
+    ["32B / 100K users", 1935],
+    ["7B / 2K users", 1935],
+    ["70B / 10K users", 2039],
+  ])("preset %s fills BW_GPU from the GPU catalog (%d GB/s)", (preset, bw) => {
+    const { onSubmit } = renderForm({ appliedConfig: null });
+    fireEvent.click(screen.getByText(preset));
+    submit();
+    expect(onSubmit.mock.calls[0][0].bw_gpu_gbs).toBe(bw);
+  });
 });

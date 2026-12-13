@@ -54,7 +54,8 @@ def test_missing_bw_marks_incomplete_data_instead_of_ok():
     assert nobw.servers_final == 15
     assert nobw.sizing_status == "incomplete_data"
     assert nobw.missing_inputs == ["bw_gpu_gbs"]
-    assert any("Неполные данные" in w for w in nobw.input_warnings)
+    # The verdict is carried by status + missing_inputs, not duplicated as a warning.
+    assert not any("BW_GPU" in w for w in nobw.input_warnings)
 
 
 def test_missing_bw_never_reports_sla_as_passed():

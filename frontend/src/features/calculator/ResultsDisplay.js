@@ -262,7 +262,13 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
             <p className="font-semibold">{t(`results.status.${results.sizing_status}`)}</p>
             <p className="opacity-90">
               {interp(t(`results.status.${results.sizing_status}.detail`), {
-                fields: (results.missing_inputs || []).join(", "),
+                fields: (results.missing_inputs || [])
+                  .map((code) => {
+                    const key = `results.missingInput.${code}`;
+                    const label = t(key);
+                    return label === key ? code : label;
+                  })
+                  .join(", "),
               })}
             </p>
           </div>

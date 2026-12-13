@@ -145,7 +145,10 @@ describe("ResultsDisplay", () => {
     expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent(
       "Incomplete data, not for budget",
     );
-    expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent("bw_gpu_gbs");
+    expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent(
+      "GPU memory bandwidth (BW_GPU)",
+    );
+    expect(screen.getByTestId("sizing-status-banner")).not.toHaveTextContent("bw_gpu_gbs");
     expect(screen.getByTestId("sla-blocked-badge")).toHaveTextContent("SLA not checked");
     expect(screen.getByTestId("input-warnings")).toHaveTextContent("P_total used as upper bound");
   });

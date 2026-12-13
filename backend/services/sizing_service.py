@@ -46,6 +46,12 @@ from services.gpu_catalog_service import (
 )
 
 
+# Human-readable names of the codes in SizingOutput.missing_inputs (FLD-SZ-09).
+MISSING_INPUT_LABELS: dict[str, str] = {
+    "bw_gpu_gbs": "пропускная способность памяти GPU (BW_GPU)",
+}
+
+
 def run_sizing(inp: SizingInput) -> SizingOutput:
     """Sizing pipeline with input-quality checks (FLD-SZ-14).
 
@@ -561,12 +567,8 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         missing_inputs.append("bw_gpu_gbs")
     incomplete = bool(missing_inputs)
     input_warnings: list[str] = []
-    if incomplete:
-        input_warnings.append(
-            "Неполные данные, не для бюджета: не задана пропускная способность памяти GPU "
-            "(BW_GPU). Memory-bound ветки не рассчитаны, оценка по compute оптимистична. "
-            "Укажите bw_gpu_gbs или выберите GPU из каталога."
-        )
+    # The incomplete-data verdict itself travels in sizing_status +
+    # missing_inputs; input_warnings keeps only assumptions (no duplicate text).
     if moe_upper_bound:
         input_warnings.append(
             "Устройство MoE не задано (params_dense, params_moe, n_experts, k_experts): "

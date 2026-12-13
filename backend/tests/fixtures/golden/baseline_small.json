@@ -111,9 +111,7 @@
       "servers_final": 2,
       "gpu_per_instance_changed": false
     },
-    "input_warnings": [
-      "Неполные данные, не для бюджета: не задана пропускная способность памяти GPU (BW_GPU). Memory-bound ветки не рассчитаны, оценка по compute оптимистична. Укажите bw_gpu_gbs или выберите GPU из каталога."
-    ]
+    "input_warnings": []
   },
   "input": {
     "answer_tokens_A": 250,

@@ -284,7 +284,7 @@ class ReportGenerator:
         Формулы листов Sizing/Iterations считают §6.4 без подбора под SLA и проверяют
         SLA вызова. Итог для бюджета (AI-MET-04.02 п. 6.1.1) — значения этого листа.
         """
-        from services.sizing_service import run_sizing
+        from services.sizing_service import MISSING_INPUT_LABELS, run_sizing
 
         try:
             r = run_sizing(inp)
@@ -324,7 +324,9 @@ class ReportGenerator:
             ),
             (
                 "Неполные данные",
-                ", ".join(r.missing_inputs) if r.missing_inputs else "нет",
+                ", ".join(MISSING_INPUT_LABELS.get(m, m) for m in r.missing_inputs)
+                if r.missing_inputs
+                else "нет",
                 "Отсутствующие физические входы (FLD-SZ-09)",
             ),
         ]
