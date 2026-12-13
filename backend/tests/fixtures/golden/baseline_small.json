@@ -96,8 +96,24 @@
     "sla_fit_status": "not_required",
     "session_load_q": 0.105,
     "servers_before_sla_fit": 2,
-    "sizing_status": "ok",
-    "wait_mode": "sync"
+    "sizing_status": "incomplete_data",
+    "wait_mode": "sync",
+    "missing_inputs": [
+      "bw_gpu_gbs"
+    ],
+    "sla_check_blocked": false,
+    "moe_upper_bound_used": false,
+    "emp_upper_check": {
+      "emp_model": 1.15,
+      "emp_kv": 1.2,
+      "gpus_per_instance": 1,
+      "total_gpu_per_instance": 2,
+      "servers_final": 2,
+      "gpu_per_instance_changed": false
+    },
+    "input_warnings": [
+      "Неполные данные, не для бюджета: не задана пропускная способность памяти GPU (BW_GPU). Memory-bound ветки не рассчитаны, оценка по compute оптимистична. Укажите bw_gpu_gbs или выберите GPU из каталога."
+    ]
   },
   "input": {
     "answer_tokens_A": 250,

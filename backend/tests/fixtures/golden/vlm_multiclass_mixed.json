@@ -2,6 +2,7 @@
   "kind": "valid",
   "endpoint": "size-vlm",
   "input": {
+    "num_kv_heads": 32,
     "lambda_online": 1.0,
     "c_peak": 4,
     "sla_page": 5.0,

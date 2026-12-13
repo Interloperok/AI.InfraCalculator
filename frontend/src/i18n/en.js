@@ -650,6 +650,25 @@ const en = {
   "form.validate.gpusPerServer": "GPUs per Server must be at least 1.",
   "form.validate.activeExceedsTotal":
     "Active parameters (MoE) cannot exceed total parameters. Check the values in the Model Architecture section.",
+  "form.validate.numKvHeads":
+    "Enter the number of KV heads (N_kv) in the KV-Cache section: num_key_value_heads from the model config.json (for MHA — num_attention_heads). There is no default.",
+  "form.numKvHeads.tooltip":
+    "Number of KV-cache heads (N_kv, config.json: num_key_value_heads). For GQA/MQA it is less than attention heads (e.g. 8 for Llama-2 70B). Filled when a model is selected; there is no default — N_kv scales the KV cache linearly.",
+  "form.bw.label": "Memory Bandwidth (BW_GPU)",
+  "form.bw.tooltip":
+    "Memory bandwidth of one GPU, GB/s (GPU datasheet or table E.7). Required: without it the memory-bound decode and prefill branches are skipped and the result is marked “incomplete data, not for budget”. Filled when a GPU is selected from the catalog.",
+  "form.bw.missing":
+    "BW_GPU is not set: the result will be marked “incomplete data, not for budget”. Select a GPU from the catalog or enter the datasheet value.",
+  "results.status.incomplete_data": "Incomplete data, not for budget",
+  "results.status.incomplete_data.detail":
+    "Missing physical inputs: {fields}. The estimate is preliminary and optimistic.",
+  "results.status.input_inconsistent": "Inconsistent input (q > 1)",
+  "results.status.input_inconsistent.detail":
+    "A session cannot serve its own requests: check R, K_calls and latency.",
+  "results.status.sla_unreachable": "SLA unreachable",
+  "results.status.sla_unreachable.detail": "Adding servers did not meet the SLA target.",
+  "results.status.warnings": "Assumptions and warnings",
+  "results.sla.blocked": "SLA not checked: incomplete data",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Error",

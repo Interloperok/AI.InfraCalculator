@@ -170,8 +170,11 @@ class SizingInput(BaseModel):
     hidden_size_H: conint(gt=0) = Field(..., description="Размер скрытого состояния (H)")
 
     # ── Section 3.2: KV-cache ──
-    num_kv_heads: conint(gt=0) = Field(
-        default=32, description="Количество голов KV-кэша (Nkv). Для GQA/MQA < num_attention_heads"
+    num_kv_heads: Optional[conint(gt=0)] = Field(
+        default=None,
+        description="Количество голов KV-кэша (Nkv, config.json: num_key_value_heads; у MHA без "
+        "этого поля = num_attention_heads). Для GQA/MQA < num_attention_heads. Обязательно, "
+        "кроме MLA (kv_lora_rank > 0): значения по умолчанию нет — N_kv определяет KV-кэш линейно.",
     )
     num_attention_heads: conint(gt=0) = Field(
         default=32, description="Количество голов внимания трансформера (Nattention)"
@@ -218,8 +221,9 @@ class SizingInput(BaseModel):
     bw_gpu_gbs: Optional[confloat(gt=0)] = Field(
         default=None,
         description="Пропускная способность памяти GPU (BW_GPU, GB/s). "
-        "Если не задано — берётся из каталога. Используется в memory-bandwidth-bound "
-        "decode (§6.1).",
+        "Если не задано — берётся из каталога по gpu_id. Обязательный физический вход (§6.1): "
+        "без него memory-bound ветки не считаются и результат получает статус "
+        "incomplete_data («неполные данные, не для бюджета»).",
     )
     gpus_per_server: conint(gt=0) = Field(..., description="GPU на сервере (GPUcount_server)")
     kavail: confloat(gt=0.0, le=1.0) = Field(
@@ -450,6 +454,11 @@ class SizingInput(BaseModel):
         ):
             raise ValueError(
                 f"k_experts ({self.k_experts}) cannot exceed n_experts ({self.n_experts})"
+            )
+        if self.num_kv_heads is None and not (self.kv_lora_rank and self.kv_lora_rank > 0):
+            raise ValueError(
+                "num_kv_heads (N_kv) обязателен: возьмите num_key_value_heads из config.json "
+                "модели (у MHA без этого поля — num_attention_heads). Значения по умолчанию нет."
             )
         if (
             self.kv_lora_rank is not None
@@ -805,7 +814,35 @@ class SizingOutput(BaseModel):
     )
     sizing_status: Optional[str] = Field(
         None,
-        description="ok | input_inconsistent (q > 1) | sla_unreachable — статус результата для бюджета (AI-MET-04.02 п. 6.1.1)",
+        description="ok | incomplete_data (нет физического входа, например BW_GPU — «неполные данные, "
+        "не для бюджета») | input_inconsistent (q > 1) | sla_unreachable — статус результата для "
+        "бюджета (AI-MET-04.02 п. 6.1.1)",
+    )
+    missing_inputs: List[str] = Field(
+        default_factory=list,
+        description="Отсутствующие физические входы, из-за которых sizing_status = incomplete_data "
+        "(например, bw_gpu_gbs). Пусто, если данных достаточно.",
+    )
+    sla_check_blocked: bool = Field(
+        default=False,
+        description="True, если цель SLA задана, но проверка не засчитана из-за неполных данных: "
+        "sla_passed / *_sla_pass = None вместо True (расчёт без BW_GPU оптимистичен).",
+    )
+    moe_upper_bound_used: bool = Field(
+        default=False,
+        description="MoE без детальной конфигурации (нет params_dense / params_moe / n_experts / "
+        "k_experts): для чтения весов в memory-bound ветках взят P_total как верхняя оценка.",
+    )
+    emp_upper_check: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Проверка на верхней границе EMP (EMP_model 1,15, EMP_kv 1,2; §3.1–3.2): "
+        "emp_model, emp_kv, gpus_per_instance, total_gpu_per_instance, servers_final, "
+        "gpu_per_instance_changed; error — если на границе модель не размещается.",
+    )
+    input_warnings: List[str] = Field(
+        default_factory=list,
+        description="Допущения и предупреждения по входам: неполные данные, верхняя оценка MoE, "
+        "чувствительность к EMP и т. п.",
     )
     sla_recommendations: Optional[List[str]] = Field(
         None, description="Рекомендации при невыполнении SLA (Приложение Б)"
@@ -1033,7 +1070,9 @@ class AutoOptimizeInput(BaseModel):
     dialog_turns: conint(gt=0) = Field(default=5, description="Ходов диалога")
 
     # ── KV-cache ──
-    num_kv_heads: conint(gt=0) = Field(default=32, description="Кол-во голов KV-кэша (Nkv)")
+    num_kv_heads: conint(gt=0) = Field(
+        ..., description="Кол-во голов KV-кэша (Nkv, config.json: num_key_value_heads). Обязательно"
+    )
     num_attention_heads: conint(gt=0) = Field(
         default=32, description="Кол-во голов внимания (Nattention)"
     )
@@ -1207,7 +1246,9 @@ class VLMSizingInput(BaseModel):
     hidden_size_H: conint(gt=0) = Field(..., description="Размер скрытого состояния (H)")
 
     # ── §3.2: KV-cache ──
-    num_kv_heads: conint(gt=0) = Field(default=32, description="Кол-во KV-голов (Nkv)")
+    num_kv_heads: conint(gt=0) = Field(
+        ..., description="Кол-во KV-голов (Nkv, config.json: num_key_value_heads). Обязательно"
+    )
     num_attention_heads: conint(gt=0) = Field(default=32, description="Кол-во attention-голов")
     bytes_per_kv_state: confloat(gt=0) = Field(default=2, description="Байт на KV (FP16=2)")
     emp_kv: confloat(ge=1.0) = Field(default=1.0, description="EMP_kv")
@@ -1571,7 +1612,9 @@ class OCRSizingInput(BaseModel):
     hidden_size_H: conint(gt=0) = Field(..., description="Размер скрытого состояния (H)")
 
     # ── §3.2: KV-cache ──
-    num_kv_heads: conint(gt=0) = Field(default=32, description="Кол-во KV-голов")
+    num_kv_heads: conint(gt=0) = Field(
+        ..., description="Кол-во KV-голов (Nkv, config.json: num_key_value_heads). Обязательно"
+    )
     num_attention_heads: conint(gt=0) = Field(default=32, description="Кол-во attention-голов")
     bytes_per_kv_state: confloat(gt=0) = Field(default=2, description="Байт на KV")
     emp_kv: confloat(ge=1.0) = Field(default=1.0, description="EMP_kv")

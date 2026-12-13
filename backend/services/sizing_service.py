@@ -35,6 +35,7 @@ from core.sizing_math import (
     select_th_decode,
     select_th_prefill,
 )
+from core.methodology_constants import EMP_KV_UPPER, EMP_MODEL_UPPER
 from core.workload import calc_d_attn, normalize_context
 from errors import ValidationAppError
 from models import SizingInput, SizingOutput
@@ -46,6 +47,58 @@ from services.gpu_catalog_service import (
 
 
 def run_sizing(inp: SizingInput) -> SizingOutput:
+    """Sizing pipeline with input-quality checks (FLD-SZ-14).
+
+    Runs the core calculation, then re-runs it at the upper bound of the EMP
+    ranges (EMP_model 1.15, EMP_kv 1.2). When the GPU count per instance changes
+    there, the result is flagged as sensitive to EMP. The check is informational:
+    it does not change ``servers_final`` or ``sizing_status``.
+    """
+    out = _run_sizing_core(inp)
+    return _with_emp_upper_check(inp, out)
+
+
+def _ru(x: float) -> str:
+    """Number for Russian-language notes: 1.15 → «1,15»."""
+    return f"{x:g}".replace(".", ",")
+
+
+def _with_emp_upper_check(inp: SizingInput, out: SizingOutput) -> SizingOutput:
+    emp_model_up = max(float(inp.emp_model), EMP_MODEL_UPPER)
+    emp_kv_up = max(float(inp.emp_kv), EMP_KV_UPPER)
+    if emp_model_up == float(inp.emp_model) and emp_kv_up == float(inp.emp_kv):
+        return out
+    check: dict = {"emp_model": emp_model_up, "emp_kv": emp_kv_up}
+    warnings = list(out.input_warnings)
+    try:
+        up = _run_sizing_core(
+            inp.model_copy(update={"emp_model": emp_model_up, "emp_kv": emp_kv_up})
+        )
+    except ValidationAppError as exc:
+        check.update(error=str(exc), gpu_per_instance_changed=None)
+        warnings.append(
+            f"На верхней границе EMP (EMP_model {_ru(emp_model_up)}, EMP_kv {_ru(emp_kv_up)}) "
+            "расчёт не выполняется: модель не размещается. Уточните EMP замером памяти."
+        )
+        return out.model_copy(update={"emp_upper_check": check, "input_warnings": warnings})
+    changed = up.total_gpu_per_instance != out.total_gpu_per_instance
+    check.update(
+        gpus_per_instance=up.gpus_per_instance,
+        total_gpu_per_instance=up.total_gpu_per_instance,
+        servers_final=up.servers_final,
+        gpu_per_instance_changed=changed,
+    )
+    if changed:
+        warnings.append(
+            "Результат чувствителен к EMP, уточните замером памяти: при EMP_model "
+            f"{_ru(emp_model_up)} и EMP_kv {_ru(emp_kv_up)} число GPU на экземпляр "
+            f"{out.total_gpu_per_instance} → {up.total_gpu_per_instance}, "
+            f"серверов {out.servers_final} → {up.servers_final}."
+        )
+    return out.model_copy(update={"emp_upper_check": check, "input_warnings": warnings})
+
+
+def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     """
     Main sizing pipeline — Methodology v2.
 
@@ -190,7 +243,7 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
             denom = gpu_count_inst * MKV
             return int(kv_free_gb // denom) if denom > 0 else 0
         # Standard: shard by min(GPUcount_inst, N_kv).
-        n_kv = max(1, int(inp.num_kv_heads))
+        n_kv = max(1, int(inp.num_kv_heads or 1))
         shard = min(gpu_count_inst, n_kv)
         return int((kv_free_gb * shard) // (MKV * gpu_count_inst))
 
@@ -241,6 +294,14 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
         and inp.k_experts is not None
         and inp.k_experts > 0
     )
+
+    # FLD-SZ-09: MoE known only by P_total / P_active (no expert layout) — the
+    # weights actually read per decode step are unknown, so the memory-bound
+    # branches use P_total as an upper bound. FPS (compute) still uses P_active.
+    is_moe = (
+        inp.params_active is not None and float(inp.params_active) < float(inp.params_billions)
+    ) or (inp.n_experts is not None and inp.n_experts > 1)
+    moe_upper_bound = is_moe and not is_moe_detailed
 
     FPS = calc_FPS(p_active)
 
@@ -342,6 +403,8 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
                 k_experts=int(inp.k_experts or 1),
                 bs_real=bs,
             )
+        if moe_upper_bound:
+            return float(inp.params_billions)
         return p_active
 
     def _state_at_bs(bs_r: int) -> dict:
@@ -487,6 +550,28 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
                 b -= 1
 
     # Final single state at S*.
+    # FLD-SZ-09: BW_GPU is a physical input. Without it the memory-bound
+    # branches are skipped and the result is optimistic (compute-only); it is
+    # kept as a preliminary estimate but marked "incomplete data, not for budget".
+    bw_missing = bw_gpu is None
+    pf_needs_bw = not inp.th_prefill_empir and engine_mode == "continuous"
+    dec_needs_bw = not inp.th_decode_empir
+    missing_inputs: list[str] = []
+    if bw_missing and (pf_needs_bw or dec_needs_bw):
+        missing_inputs.append("bw_gpu_gbs")
+    incomplete = bool(missing_inputs)
+    input_warnings: list[str] = []
+    if incomplete:
+        input_warnings.append(
+            "Неполные данные, не для бюджета: не задана пропускная способность памяти GPU "
+            "(BW_GPU). Memory-bound ветки не рассчитаны, оценка по compute оптимистична. "
+            "Укажите bw_gpu_gbs или выберите GPU из каталога."
+        )
+    if moe_upper_bound:
+        input_warnings.append(
+            "Устройство MoE не задано (params_dense, params_moe, n_experts, k_experts): "
+            "для чтения весов взята верхняя оценка P_total."
+        )
     state = _iteration_state(servers_star)
 
     BS_real = state["bs_real"]
@@ -543,6 +628,18 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
     if checks:
         feasible = th_pf > 0 and th_dec > 0 and NcountTP > 0
         sla_passed = all(checks) and feasible
+
+    # FLD-SZ-09: with incomplete data a "pass" is not reliable (the estimate is
+    # optimistic) — do not report it as passed. A failure stays a failure.
+    sla_check_blocked = False
+    if incomplete and checks:
+        sla_check_blocked = True
+        if ttft_sla_pass is True:
+            ttft_sla_pass = None
+        if e2e_latency_sla_pass is True:
+            e2e_latency_sla_pass = None
+        if sla_passed is True:
+            sla_passed = None
 
     # ── Appendix Б (Приложение Б): recommendations when SLA fails ──
     sla_recommendations = None
@@ -802,13 +899,19 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
         servers_before_sla_fit=servers_before_sla_fit,
         sla_fit_status=sla_fit_status,
         sizing_status=(
-            "input_inconsistent"
+            "incomplete_data"
+            if incomplete
+            else "input_inconsistent"
             if not session_consistent
             else "sla_unreachable"
             if sla_fit_status == "unreachable"
             else "ok"
         ),
         sla_recommendations=sla_recommendations,
+        missing_inputs=missing_inputs,
+        sla_check_blocked=sla_check_blocked,
+        moe_upper_bound_used=moe_upper_bound,
+        input_warnings=input_warnings,
         # Section 8
         servers_final=servers_final,
         # Section 9: Gateway quotas

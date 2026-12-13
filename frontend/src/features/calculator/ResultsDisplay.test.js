@@ -131,4 +131,35 @@ describe("ResultsDisplay", () => {
     fireEvent.click(screen.getByRole("button", { name: /Download Excel Report/i }));
     expect(await screen.findByText("Network down")).toBeInTheDocument();
   });
+  it("flags incomplete data and blocks the SLA verdict (FLD-SZ-09)", () => {
+    const results = {
+      ...baseResults,
+      sizing_status: "incomplete_data",
+      missing_inputs: ["bw_gpu_gbs"],
+      sla_passed: null,
+      sla_check_blocked: true,
+      input_warnings: ["MoE: P_total used as upper bound"],
+    };
+    render(<ResultsDisplay results={results} loading={false} error={null} inputData={null} />);
+
+    expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent(
+      "Incomplete data, not for budget",
+    );
+    expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent("bw_gpu_gbs");
+    expect(screen.getByTestId("sla-blocked-badge")).toHaveTextContent("SLA not checked");
+    expect(screen.getByTestId("input-warnings")).toHaveTextContent("P_total used as upper bound");
+  });
+
+  it("shows no status banner for ok results", () => {
+    render(
+      <ResultsDisplay
+        results={{ ...baseResults, sizing_status: "ok" }}
+        loading={false}
+        error={null}
+        inputData={null}
+      />,
+    );
+    expect(screen.queryByTestId("sizing-status-banner")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sla-blocked-badge")).not.toBeInTheDocument();
+  });
 });

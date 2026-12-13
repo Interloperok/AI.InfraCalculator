@@ -645,6 +645,25 @@ const ru = {
   "form.validate.gpusPerServer": "Число GPU на сервер должно быть не меньше 1.",
   "form.validate.activeExceedsTotal":
     "Активные параметры (MoE) не могут превышать общее число параметров. Проверьте значения в разделе Model Architecture.",
+  "form.validate.numKvHeads":
+    "Укажите число KV-голов (N_kv) в разделе KV-Cache: num_key_value_heads из config.json модели (у MHA — num_attention_heads). Значения по умолчанию нет.",
+  "form.numKvHeads.tooltip":
+    "Число голов KV-кэша (N_kv, config.json: num_key_value_heads). Для GQA/MQA меньше числа голов внимания (например, 8 у Llama-2 70B). Заполняется при выборе модели; значения по умолчанию нет — N_kv линейно определяет KV-кэш.",
+  "form.bw.label": "Memory Bandwidth (BW_GPU)",
+  "form.bw.tooltip":
+    "Пропускная способность памяти одного GPU, ГБ/с (паспорт GPU или табл. Е.7). Обязательный вход: без неё decode и prefill по памяти не считаются, результат получает статус «неполные данные, не для бюджета». Заполняется при выборе GPU из каталога.",
+  "form.bw.missing":
+    "BW_GPU не задана: результат будет со статусом «неполные данные, не для бюджета». Выберите GPU из каталога или введите значение из паспорта.",
+  "results.status.incomplete_data": "Неполные данные, не для бюджета",
+  "results.status.incomplete_data.detail":
+    "Не хватает физических входов: {fields}. Оценка предварительная и оптимистичная.",
+  "results.status.input_inconsistent": "Входные данные противоречивы (q > 1)",
+  "results.status.input_inconsistent.detail":
+    "Сессия не успевает обработать свои запросы: проверьте R, K_calls и задержку.",
+  "results.status.sla_unreachable": "SLA недостижим",
+  "results.status.sla_unreachable.detail": "Подбор числа серверов не обеспечил цель SLA.",
+  "results.status.warnings": "Допущения и предупреждения",
+  "results.sla.blocked": "SLA не проверен: неполные данные",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Ошибка",

@@ -13,7 +13,8 @@ jest.mock("../../services/api", () => ({
   probeHuggingFace: pending,
 }));
 
-const renderForm = (props = {}) => {
+// FLD-SZ-14: N_kv has no default, so tests that submit supply it explicitly.
+const renderForm = ({ appliedConfig, ...props } = {}) => {
   const onSubmit = jest.fn();
   render(
     <CalculatorForm
@@ -28,7 +29,7 @@ const renderForm = (props = {}) => {
       onOpenGpuPicker={jest.fn()}
       gpuPickerResult={null}
       onClearGpuPickerResult={jest.fn()}
-      appliedConfig={null}
+      appliedConfig={appliedConfig === null ? null : { num_kv_heads: 8, ...appliedConfig }}
       onAppliedConfigConsumed={jest.fn()}
       {...props}
     />,
@@ -129,5 +130,35 @@ describe("CalculatorForm advanced sections", () => {
     expect(body).toHaveClass("grid-rows-[1fr]");
     expect(body.className).not.toMatch(/max-h-/);
     expect(screen.getByText("Effective values applied to sizing")).toBeInTheDocument();
+  });
+});
+
+describe("CalculatorForm required physical inputs (FLD-SZ-09, FLD-SZ-14)", () => {
+  it("blocks submit without N_kv instead of silently using 32", () => {
+    const { onSubmit } = renderForm({ appliedConfig: null });
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText(/Enter the number of KV heads/i)).toBeInTheDocument();
+  });
+
+  it("sends N_kv once it is set", () => {
+    const { onSubmit } = renderForm();
+    submit();
+    expect(onSubmit.mock.calls[0][0].num_kv_heads).toBe(8);
+  });
+
+  it("drops an empty BW_GPU and warns about incomplete data in manual mode", () => {
+    const { onSubmit } = renderForm();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("button", { name: /Compute/i }));
+    expect(screen.getByTestId("bw-missing-hint")).toBeInTheDocument();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("bw_gpu_gbs");
+  });
+
+  it("sends BW_GPU entered manually", () => {
+    const { onSubmit } = renderForm({ appliedConfig: { bw_gpu_gbs: 3350 } });
+    submit();
+    expect(onSubmit.mock.calls[0][0].bw_gpu_gbs).toBe(3350);
   });
 });

@@ -95,6 +95,7 @@ def test_auto_optimize_endpoint_handler_wraps_domain_errors(monkeypatch) -> None
         params_billions=7,
         layers_L=32,
         hidden_size_H=4096,
+        num_kv_heads=32,
         internal_users=1000,
         penetration_internal=0.2,
         concurrency_internal=0.1,
