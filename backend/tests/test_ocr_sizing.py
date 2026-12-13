@@ -157,7 +157,15 @@ class TestSLABudgetSplit:
 
     def test_t_llm_target_basic_split(self):
         result = run_ocr_sizing(OCRSizingInput(**BASELINE_OCR_GPU))
-        # 5.0 - 0.125 - 0.0 = 4.875
+        # FLD-SZ-17: T_handoff 0.02 s by default (separate services).
+        # 5.0 - 0.125 - 0.02 = 4.855 (was 4.875 with T_handoff 0)
+        assert result.t_handoff_used == pytest.approx(0.02)
+        assert result.t_llm_target == pytest.approx(4.855, abs=1e-3)
+
+    def test_t_handoff_zero_in_one_process(self):
+        data = {**BASELINE_OCR_GPU, "ocr_same_process": True}
+        result = run_ocr_sizing(OCRSizingInput(**data))
+        assert result.t_handoff_used == 0.0
         assert result.t_llm_target == pytest.approx(4.875, abs=1e-3)
 
     def test_t_handoff_subtracts(self):

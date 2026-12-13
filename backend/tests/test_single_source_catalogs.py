@@ -81,6 +81,15 @@ class TestQuantization:
             "run python backend/scripts/export_methodology_constants.py"
         )
 
+    def test_methodology_defaults_export_in_sync(self):
+        """FLD-SZ-03: form defaults come from the same constants as API/MCP."""
+        from scripts.export_methodology_constants import DEFAULTS_TARGET, render_defaults
+
+        assert DEFAULTS_TARGET.read_text(encoding="utf-8") == render_defaults(), (
+            "frontend/src/data/methodologyDefaults.json is stale: "
+            "run python backend/scripts/export_methodology_constants.py"
+        )
+
     def test_labels_cover_methodology_table(self):
         assert {"FP32", "FP16", "BF16", "FP8", "FP4", "INT4"} <= set(QUANTIZATION_LABELS)
         assert len(QUANTIZATION_FORMATS) == len(QUANTIZATION_LABELS)

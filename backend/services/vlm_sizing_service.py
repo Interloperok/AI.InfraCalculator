@@ -417,6 +417,12 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
             round(demand_pool_tps, 4) if demand_pool_tps is not None else None
         ),
         representative_class_name=representative_class_name,
+        representative_class_note=(
+            f"Класс-образец для Th_pool^eff: «{representative_class_name}» — наибольший SL_pf "
+            "(осторожное допущение без замера смешанного потока, Прил. И.8)"
+            if representative_class_name
+            else None
+        ),
         th_pool_eff_tokens_per_sec_per_gpu=(
             round(th_pool_eff_tps_per_gpu, 4) if th_pool_eff_tps_per_gpu is not None else None
         ),

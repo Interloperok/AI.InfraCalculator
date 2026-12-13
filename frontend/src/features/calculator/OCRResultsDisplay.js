@@ -280,6 +280,17 @@ const OCRResultsDisplay = ({ results, loading, error, inputData }) => {
         />
       </div>
 
+      {/* FLD-SZ-21: which class stands in for the mixed stream */}
+      {results.representative_class_note && (
+        <div
+          className="rounded-lg border border-border bg-elevated px-4 py-3 text-sm text-fg"
+          data-testid="representative-class-note"
+        >
+          <span className="font-semibold">{t("results.representativeClass")}: </span>
+          {results.representative_class_note}
+        </div>
+      )}
+
       {showGateway && (
         <div className="bg-surface border border-border rounded-xl p-4 sm:p-5 shadow-card">
           <div className="flex items-center justify-between mb-3 gap-2">

@@ -221,6 +221,14 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
     results.peak_tpm != null ||
     results.peak_tpm_input != null ||
     results.max_parallel_requests != null;
+  // FLD-SZ-07: no SLA target → state it instead of an empty notifications block.
+  const slaNotSet = results.ttft_sla_target == null && results.e2e_latency_sla_target == null;
+  const calibrationOverrides = results.calibration_overrides || [];
+  const defaultFields = results.methodology_default_fields || [];
+  const showAssumptions =
+    results.peak_user_rpm != null ||
+    results.eta_tp_note != null ||
+    results.calibration_profile_used != null;
 
   return (
     <div className="gap-5 flex flex-col flex-1">
@@ -469,6 +477,92 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       )}
 
+      {/* ── Assumptions (FLD-SZ-03/05/11/19/20) ──────────────────────── */}
+      {showAssumptions && (
+        <div
+          className="bg-surface border border-border rounded-xl p-4 sm:p-5 shadow-card"
+          data-testid="assumptions"
+        >
+          <h3 className="text-lg font-semibold text-fg flex items-center gap-2 mb-3">
+            <Info className="h-4 w-4 text-muted" strokeWidth={2.25} />
+            {t("results.assumptions.title")}
+          </h3>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+            {results.peak_user_rpm != null && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.userRpm")}</dt>
+                <dd className="font-semibold text-fg">{fmt(results.peak_user_rpm, 0)}</dd>
+              </div>
+            )}
+            {results.peak_rpm != null && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.llmRpm")}</dt>
+                <dd className="font-semibold text-fg">
+                  {fmt(results.peak_rpm, 0)}
+                  <span className="block text-xs font-normal text-muted">
+                    {t("results.assumptions.rpmNote")}
+                  </span>
+                </dd>
+              </div>
+            )}
+            {results.BS_real != null && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.bsReal")}</dt>
+                <dd className="font-semibold text-fg">
+                  {fmt(results.BS_real, 0)}
+                  <span className="block text-xs font-normal text-muted">
+                    {t("results.assumptions.bsRealNote")}
+                  </span>
+                </dd>
+              </div>
+            )}
+            {results.eta_tp_note && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.etaTp")}</dt>
+                <dd className="text-fg">{results.eta_tp_note}</dd>
+              </div>
+            )}
+            {results.calibration_profile_used && (
+              <div className="sm:col-span-2">
+                <dt className="text-muted">
+                  {interp(t("results.assumptions.calibration"), {
+                    profile: results.calibration_profile_used,
+                  })}
+                </dt>
+                <dd className="text-fg">
+                  {Object.entries(results.calibration_coefficients || {})
+                    .map(([k, v]) => `${k} ${v}`)
+                    .join(" · ")}
+                  <span className="block text-xs text-muted">
+                    {results.calibration_source}
+                    {calibrationOverrides.length > 0 &&
+                      ` — ${interp(t("results.assumptions.overrides"), {
+                        list: calibrationOverrides.join(", "),
+                      })}`}
+                  </span>
+                </dd>
+              </div>
+            )}
+            {results.methodology_default_fields != null && (
+              <div className="sm:col-span-2">
+                <dt className="text-muted">{t("results.assumptions.defaults")}</dt>
+                <dd className="text-fg">
+                  {defaultFields.length > 0 ? (
+                    <ul className="list-disc pl-5" data-testid="default-fields">
+                      {defaultFields.map((f) => (
+                        <li key={f}>{f}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    t("results.assumptions.noDefaults")
+                  )}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      )}
+
       {/* ── MIG feasibility hint (advisory) ──────────────────────────── */}
       <MigHintBadge
         gpuId={inputData?.gpu_id}
@@ -492,7 +586,16 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
               {t("results.sla.title")}
             </h3>
             <div className="flex items-center gap-2">
-              {results.sla_passed !== true && (
+              {slaNotSet && (
+                <span
+                  data-testid="sla-not-set"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold bg-gray-100 text-gray-700 dark:bg-elevated dark:text-muted"
+                >
+                  <Info className="h-4 w-4" strokeWidth={2.25} />
+                  {t("results.sla.notSet")}
+                </span>
+              )}
+              {results.sla_passed !== true && !slaNotSet && (
                 <div className="relative" ref={slaNotificationsRef}>
                   <button
                     ref={slaBellRef}
@@ -584,6 +687,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
             </div>
           </div>
 
+          {slaNotSet && <p className="text-sm text-muted mb-3">{t("results.sla.notSetDetail")}</p>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* TTFT */}
             <div

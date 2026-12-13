@@ -33,7 +33,7 @@
     "gpu_tflops_used": 312.0,
     "th_pf_vlm": 754.482,
     "th_dec_vlm": 957.4371,
-    "t_page_vlm": 4.881,
+    "t_page_vlm": 4.975,
     "bs_real_star": 4,
     "sla_pass": true,
     "sla_page_target": 5.0,
@@ -41,7 +41,7 @@
     "n_gpu_vlm_online": 1,
     "n_servers_vlm_online": 1,
     "mode_used": "combined",
-    "t_page_vlm_at_bs_max": 34.0111,
+    "t_page_vlm_at_bs_max": 34.1051,
     "n_gpu_vlm_batch": 14,
     "n_servers_vlm_batch": 2,
     "n_gpu_vlm_total": 14,
@@ -70,6 +70,7 @@
     "max_parallel_requests": 4,
     "gpu_id": null,
     "gpu_mem_gb": 80.0,
-    "gpus_per_server": 8
+    "gpus_per_server": 8,
+    "representative_class_note": null
   }
 }

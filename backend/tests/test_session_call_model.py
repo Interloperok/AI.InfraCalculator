@@ -68,7 +68,8 @@ def test_consistent_profile_q_below_one():
     assert r.session_load_q == pytest.approx(0.0006 * 6 * 1.25 * r.e2e_latency_load, rel=1e-3)
 
 
-@pytest.mark.parametrize("R, servers", [(0.002, 21), (0.004, 66)])
+# H100 SXM, TP group > 1 GPU → η_TP 0.8 by default (FLD-SZ-11); with 1.0: 21 / 66.
+@pytest.mark.parametrize("R, servers", [(0.002, 22), (0.004, 68)])
 def test_inconsistent_input_flagged(R, servers):
     r = _run(rps_per_session_R=R)
     assert r.iteration_status == "converged" and r.servers_final == servers
