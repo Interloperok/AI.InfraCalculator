@@ -131,4 +131,37 @@ describe("ResultsDisplay", () => {
     fireEvent.click(screen.getByRole("button", { name: /Download Excel Report/i }));
     expect(await screen.findByText("Network down")).toBeInTheDocument();
   });
+  it("shows the MRT source and the 25/50/100 % sensitivity (FLD-SZ-04)", () => {
+    render(
+      <ResultsDisplay
+        results={{
+          ...baseResults,
+          mrt_effective: 2048,
+          mrt_source: "assumption_half_limit",
+          mrt_note: "MRT = 2 048 (допущение: 50 % лимита 4 096, без замера)",
+          mrt_sensitivity: { 25: 25, 50: 34, 100: 1 },
+          mrt_sensitivity_status: { 25: "ok", 50: "ok", 100: "sla_unreachable" },
+        }}
+        loading={false}
+        error={null}
+        inputData={null}
+      />,
+    );
+    expect(screen.getByTestId("mrt-note")).toHaveTextContent("50 % лимита");
+    expect(screen.getByTestId("mrt-sensitivity")).toHaveTextContent(
+      "25 / 34 / 1 (SLA unreachable)",
+    );
+  });
+
+  it("hides the MRT block when reasoning is off", () => {
+    render(
+      <ResultsDisplay
+        results={{ ...baseResults, mrt_source: "off", mrt_note: "MRT = 0" }}
+        loading={false}
+        error={null}
+        inputData={null}
+      />,
+    );
+    expect(screen.queryByTestId("mrt-note")).not.toBeInTheDocument();
+  });
 });

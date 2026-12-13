@@ -66,8 +66,30 @@ class SizingInput(BaseModel):
         default=200, description="Токены запроса пользователя (Prp)"
     )
     reasoning_tokens_MRT: confloat(ge=0) = Field(
-        default=4096,
-        description="Бюджет токенов на рассуждения (MRT). Если модель не использует — 0",
+        default=0,
+        description=(
+            "Токены рассуждений на вызов (MRT), заданные напрямую. По умолчанию 0 "
+            "(рассуждений нет). Игнорируется, если задан reasoning_enabled (FLD-SZ-04)."
+        ),
+    )
+    reasoning_enabled: Optional[bool] = Field(
+        default=None,
+        description=(
+            "h_think: рассуждения выкл/вкл (FLD-SZ-04). false → MRT = 0; true → MRT по "
+            "замеру (reasoning_measured_tokens) или 50 % лимита reasoning_limit_tokens как "
+            "допущение. Не задано → используется reasoning_tokens_MRT как есть."
+        ),
+    )
+    reasoning_limit_tokens: Optional[confloat(gt=0)] = Field(
+        default=None,
+        description="MRT_max: лимит токенов рассуждений из конфигурации модели/движка",
+    )
+    reasoning_measured_tokens: Optional[confloat(ge=0)] = Field(
+        default=None,
+        description=(
+            "Среднее фактическое число токенов рассуждений на вызов по замеру "
+            "(Avg Output Tokens − A). Если задано, берётся вместо 50 % лимита"
+        ),
     )
     answer_tokens_A: confloat(ge=0) = Field(default=400, description="Токены ответа модели (A)")
     dialog_turns: conint(gt=0) = Field(
@@ -404,6 +426,20 @@ class SizingInput(BaseModel):
     )
 
     @model_validator(mode="after")
+    def _validate_reasoning(self) -> "SizingInput":
+        """FLD-SZ-04: reasoning on needs a limit or a measured average."""
+        if (
+            self.reasoning_enabled
+            and self.reasoning_limit_tokens is None
+            and self.reasoning_measured_tokens is None
+        ):
+            raise ValueError(
+                "reasoning_enabled=true: укажите лимит рассуждений reasoning_limit_tokens "
+                "(MRT_max) или замер reasoning_measured_tokens"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _validate_quantization_label(self) -> "SizingInput":
         if self.quantization is None:
             return self
@@ -474,7 +510,7 @@ class SizingInput(BaseModel):
                 "sessions_per_user_J": 1,
                 "system_prompt_tokens_SP": 1000,
                 "user_prompt_tokens_Prp": 200,
-                "reasoning_tokens_MRT": 4096,
+                "reasoning_tokens_MRT": 0,
                 "answer_tokens_A": 400,
                 "dialog_turns": 5,
                 "params_billions": 7,
@@ -811,6 +847,33 @@ class SizingOutput(BaseModel):
         None, description="Рекомендации при невыполнении SLA (Приложение Б)"
     )
 
+    # ── FLD-SZ-04: reasoning tokens (MRT) ──
+    mrt_effective: Optional[float] = Field(
+        default=None, description="MRT, применённый в расчёте (токены рассуждений на вызов)"
+    )
+    mrt_source: Optional[str] = Field(
+        default=None,
+        description=(
+            "Источник MRT: off (рассуждения выкл) | direct (задано напрямую) | "
+            "assumption_half_limit (50 % лимита, допущение) | measured (по замеру)"
+        ),
+    )
+    mrt_note: Optional[str] = Field(default=None, description="Строка отчёта: MRT = … (источник)")
+    mrt_sensitivity: Optional[Dict[str, int]] = Field(
+        default=None,
+        description=(
+            "Справка: Servers_final при MRT = 25 %, 50 % и 100 % лимита (ключи '25', '50', "
+            "'100'). На статус не влияет"
+        ),
+    )
+    mrt_sensitivity_status: Optional[Dict[str, str]] = Field(
+        default=None,
+        description=(
+            "sizing_status для каждой точки mrt_sensitivity: при sla_unreachable число серверов "
+            "— до подбора под SLA и не сравнимо с остальными точками"
+        ),
+    )
+
     # ── Section 8: Final ──
     servers_final: int = Field(..., description="Итоговое количество серверов")
 
@@ -931,7 +994,7 @@ class WhatIfRequest(BaseModel):
                     "sessions_per_user_J": 1,
                     "system_prompt_tokens_SP": 1000,
                     "user_prompt_tokens_Prp": 200,
-                    "reasoning_tokens_MRT": 4096,
+                    "reasoning_tokens_MRT": 0,
                     "answer_tokens_A": 400,
                     "dialog_turns": 5,
                     "params_billions": 7,
@@ -1028,7 +1091,18 @@ class AutoOptimizeInput(BaseModel):
     # ── Tokens ──
     system_prompt_tokens_SP: confloat(ge=0) = Field(default=1000, description="Системный промпт")
     user_prompt_tokens_Prp: confloat(ge=0) = Field(default=200, description="Запрос пользователя")
-    reasoning_tokens_MRT: confloat(ge=0) = Field(default=4096, description="Рассуждения")
+    reasoning_tokens_MRT: confloat(ge=0) = Field(
+        default=0, description="Токены рассуждений (MRT) напрямую; по умолчанию 0"
+    )
+    reasoning_enabled: Optional[bool] = Field(
+        default=None, description="Рассуждения выкл/вкл (FLD-SZ-04), см. SizingInput"
+    )
+    reasoning_limit_tokens: Optional[confloat(gt=0)] = Field(
+        default=None, description="MRT_max: лимит токенов рассуждений"
+    )
+    reasoning_measured_tokens: Optional[confloat(ge=0)] = Field(
+        default=None, description="Среднее фактическое MRT по замеру"
+    )
     answer_tokens_A: confloat(ge=0) = Field(default=400, description="Ответ модели")
     dialog_turns: conint(gt=0) = Field(default=5, description="Ходов диалога")
 

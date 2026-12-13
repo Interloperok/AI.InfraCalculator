@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import ReactDOM from "react-dom";
 import { getGPUs, getLLMs, probeHuggingFace } from "../../services/api";
-import { useT } from "../../contexts/I18nContext";
+import { useI18n, useT } from "../../contexts/I18nContext";
 
 // ── Model subtitle from Hugging Face API fields (when description is missing) ──
 const getModelSubtitle = (model) => {
@@ -380,7 +380,8 @@ const PRESETS = [
       sessions_per_user_J: 1,
       system_prompt_tokens_SP: 1000,
       user_prompt_tokens_Prp: 200,
-      reasoning_tokens_MRT: 4096,
+      reasoning_tokens_MRT: 0,
+      reasoning_enabled: false,
       answer_tokens_A: 400,
       dialog_turns: 5,
       params_billions: 7,
@@ -451,7 +452,8 @@ const PRESETS = [
       sessions_per_user_J: 1,
       system_prompt_tokens_SP: 1000,
       user_prompt_tokens_Prp: 200,
-      reasoning_tokens_MRT: 4096,
+      reasoning_tokens_MRT: 0,
+      reasoning_enabled: false,
       answer_tokens_A: 400,
       dialog_turns: 5,
       params_billions: 70,
@@ -614,6 +616,28 @@ export const parseSafetensorsParamsBillions = (safetensors) => {
   return billions > 0 ? billions : null;
 };
 
+// FLD-SZ-04: MRT used by the backend — measured average, else 50 % of the limit
+// (assumption), 0 when reasoning is off.
+export const effectiveMrt = (data) => {
+  if (!data.reasoning_enabled) return 0;
+  if (data.reasoning_measured_tokens > 0) return data.reasoning_measured_tokens;
+  return data.reasoning_limit_tokens > 0 ? 0.5 * data.reasoning_limit_tokens : 0;
+};
+
+const mrtNote = (data, t, locale) => {
+  const fmt = (v) => Number(v).toLocaleString(locale === "ru" ? "ru-RU" : "en-US");
+  if (!data.reasoning_enabled) return t("form.reasoning.noteOff");
+  if (data.reasoning_measured_tokens > 0) {
+    return t("form.reasoning.noteMeasured").replace("{mrt}", fmt(data.reasoning_measured_tokens));
+  }
+  if (data.reasoning_limit_tokens > 0) {
+    return t("form.reasoning.noteAssumed")
+      .replace("{mrt}", fmt(0.5 * data.reasoning_limit_tokens))
+      .replace("{limit}", fmt(data.reasoning_limit_tokens));
+  }
+  return t("form.reasoning.noteNeedLimit");
+};
+
 const INITIAL_FORM_DATA = {
   // Users & behavior (Section 2.1)
   internal_users: 100,
@@ -627,7 +651,11 @@ const INITIAL_FORM_DATA = {
   // Tokens (Section 2.2)
   system_prompt_tokens_SP: 1000,
   user_prompt_tokens_Prp: 200,
-  reasoning_tokens_MRT: 4096,
+  reasoning_tokens_MRT: 0,
+  // FLD-SZ-04: reasoning off by default; on → limit (+ optional measured average).
+  reasoning_enabled: false,
+  reasoning_limit_tokens: null,
+  reasoning_measured_tokens: null,
   answer_tokens_A: 400,
   dialog_turns: 5,
 
@@ -702,6 +730,7 @@ const CalculatorForm = ({
   onAppliedConfigConsumed,
 }) => {
   const t = useT();
+  const { locale } = useI18n() || {};
   // Initial form values based on the SizingInput (Methodology v2)
   const [formData, setFormData] = useState(INITIAL_FORM_DATA);
 
@@ -922,6 +951,17 @@ const CalculatorForm = ({
     ) {
       delete payload.gpu_flops_Fcount;
     }
+    // FLD-SZ-04: reasoning fields are sent only when reasoning is on.
+    if (!payload.reasoning_enabled) {
+      payload.reasoning_enabled = false;
+      delete payload.reasoning_limit_tokens;
+      delete payload.reasoning_measured_tokens;
+    } else {
+      for (const field of ["reasoning_limit_tokens", "reasoning_measured_tokens"]) {
+        if (!(payload[field] > 0)) delete payload[field];
+      }
+    }
+    payload.reasoning_tokens_MRT = 0;
     // head_dim=0 / null / "" → drop so backend uses the H/N_attn fallback
     if (payload.head_dim === null || payload.head_dim === "" || payload.head_dim === 0) {
       delete payload.head_dim;
@@ -998,6 +1038,14 @@ const CalculatorForm = ({
     }
     if (payload.params_active !== undefined && payload.params_active > payload.params_billions) {
       setValidationError(t("form.validate.activeExceedsTotal"));
+      return;
+    }
+    if (
+      payload.reasoning_enabled &&
+      payload.reasoning_limit_tokens === undefined &&
+      payload.reasoning_measured_tokens === undefined
+    ) {
+      setValidationError(t("form.validate.reasoningLimit"));
       return;
     }
     onSubmit(payload);
@@ -2057,7 +2105,7 @@ const CalculatorForm = ({
                       (formData.k_calls || 1) *
                       ((formData.user_prompt_tokens_Prp || 0) +
                         (formData.c_rag_dynamic || 0) +
-                        (formData.reasoning_tokens_MRT || 0) +
+                        effectiveMrt(formData) +
                         (formData.answer_tokens_A || 0) +
                         (formData.a_tool || 0))
                   ).toLocaleString()}
@@ -2223,16 +2271,67 @@ const CalculatorForm = ({
             "tok",
             "Average number of tokens in a single user message.",
           )}
-          {renderSliderInput(
-            "reasoning_tokens_MRT",
-            "Reasoning Tokens",
-            0,
-            16384,
-            256,
-            formData.reasoning_tokens_MRT,
-            "tok",
-            "Token budget for chain-of-thought / reasoning. Set to 0 if the model does not use reasoning.",
-          )}
+          <div className="mb-6" data-testid="reasoning-toggle">
+            <div className="flex justify-between items-center gap-3 mb-2">
+              <span className="text-sm font-medium text-fg flex items-center min-w-0">
+                <span className="truncate">{t("form.reasoning.label")}</span>
+                <InfoTooltip text={t("form.reasoning.tooltip")} />
+              </span>
+              <div
+                className="inline-flex rounded-lg border border-border bg-elevated p-0.5"
+                role="radiogroup"
+                aria-label={t("form.reasoning.label")}
+              >
+                {[
+                  { on: false, label: t("form.reasoning.off") },
+                  { on: true, label: t("form.reasoning.on") },
+                ].map((opt) => {
+                  const active = Boolean(formData.reasoning_enabled) === opt.on;
+                  return (
+                    <button
+                      key={String(opt.on)}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, reasoning_enabled: opt.on }))
+                      }
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                        active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-xs text-muted" data-testid="reasoning-mrt-note">
+              {mrtNote(formData, t, locale)}
+            </p>
+          </div>
+          {formData.reasoning_enabled &&
+            renderSliderInput(
+              "reasoning_limit_tokens",
+              t("form.reasoning.limit"),
+              0,
+              65536,
+              256,
+              formData.reasoning_limit_tokens || 0,
+              "tok",
+              t("form.reasoning.limitTooltip"),
+            )}
+          {formData.reasoning_enabled &&
+            renderSliderInput(
+              "reasoning_measured_tokens",
+              t("form.reasoning.measured"),
+              0,
+              65536,
+              64,
+              formData.reasoning_measured_tokens || 0,
+              "tok",
+              t("form.reasoning.measuredTooltip"),
+            )}
           {renderSliderInput(
             "answer_tokens_A",
             "Response Length",

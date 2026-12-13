@@ -45,7 +45,76 @@ from services.gpu_catalog_service import (
 )
 
 
+# FLD-SZ-04: without a measurement, MRT = 50 % of the reasoning limit
+# (upper end of the methodology's "20–50 % of the budget" range).
+MRT_ASSUMED_SHARE_OF_LIMIT = 0.5
+MRT_SENSITIVITY_SHARES = (0.25, 0.5, 1.0)
+
+
+def _fmt_tokens(value: float) -> str:
+    return f"{value:,.0f}".replace(",", "\u00a0")
+
+
+def resolve_mrt(inp: SizingInput) -> tuple[float, str, str]:
+    """Effective MRT, its source code and the report line (FLD-SZ-04)."""
+    if inp.reasoning_enabled is False:
+        return 0.0, "off", "MRT = 0 (рассуждения выключены)"
+    if inp.reasoning_enabled:
+        if inp.reasoning_measured_tokens is not None:
+            mrt = float(inp.reasoning_measured_tokens)
+            return mrt, "measured", f"MRT = {_fmt_tokens(mrt)} (по замеру)"
+        limit = float(inp.reasoning_limit_tokens or 0)
+        mrt = MRT_ASSUMED_SHARE_OF_LIMIT * limit
+        return (
+            mrt,
+            "assumption_half_limit",
+            f"MRT = {_fmt_tokens(mrt)} (допущение: 50 % лимита {_fmt_tokens(limit)}, без замера)",
+        )
+    mrt = float(inp.reasoning_tokens_MRT)
+    if mrt == 0:
+        return 0.0, "off", "MRT = 0 (рассуждения не заданы)"
+    return mrt, "direct", f"MRT = {_fmt_tokens(mrt)} (задано напрямую)"
+
+
 def run_sizing(inp: SizingInput) -> SizingOutput:
+    """Sizing with the reasoning-token policy of FLD-SZ-04.
+
+    Resolves MRT (off / measured / 50 % of the limit / direct), runs the core
+    pipeline with it and, when a limit is known, adds a sensitivity note:
+    Servers_final at 25 %, 50 % and 100 % of the limit. The note never changes
+    the status or the result.
+    """
+    mrt, source, note = resolve_mrt(inp)
+    core_inp = inp.model_copy(update={"reasoning_tokens_MRT": mrt})
+    out = _run_sizing_core(core_inp)
+    sensitivity: dict[str, int] | None = None
+    sensitivity_status: dict[str, str] | None = None
+    if inp.reasoning_enabled and inp.reasoning_limit_tokens:
+        sensitivity = {}
+        sensitivity_status = {}
+        for share in MRT_SENSITIVITY_SHARES:
+            alt = inp.model_copy(
+                update={"reasoning_tokens_MRT": share * float(inp.reasoning_limit_tokens)}
+            )
+            try:
+                alt_out = _run_sizing_core(alt)
+                key = str(round(share * 100))
+                sensitivity[key] = alt_out.servers_final
+                sensitivity_status[key] = alt_out.sizing_status or "ok"
+            except ValidationAppError:
+                continue  # the alternative MRT does not fit; the note just skips it
+    return out.model_copy(
+        update={
+            "mrt_effective": mrt,
+            "mrt_source": source,
+            "mrt_note": note,
+            "mrt_sensitivity": sensitivity,
+            "mrt_sensitivity_status": sensitivity_status,
+        }
+    )
+
+
+def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     """
     Main sizing pipeline — Methodology v2.
 

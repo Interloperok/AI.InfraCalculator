@@ -645,6 +645,28 @@ const ru = {
   "form.validate.gpusPerServer": "Число GPU на сервер должно быть не меньше 1.",
   "form.validate.activeExceedsTotal":
     "Активные параметры (MoE) не могут превышать общее число параметров. Проверьте значения в разделе Model Architecture.",
+  "form.validate.reasoningLimit":
+    "Рассуждения включены: укажите лимит токенов рассуждений (MRT_max) или среднее по замеру.",
+  "form.reasoning.label": "Рассуждения (reasoning)",
+  "form.reasoning.tooltip":
+    "h_think. Выкл — модель не рассуждает, MRT = 0. Вкл — укажите лимит токенов рассуждений из конфигурации модели/движка; без замера берётся 50 % лимита (допущение методики, указывается в отчёте), при наличии замера — среднее фактическое.",
+  "form.reasoning.off": "Выкл",
+  "form.reasoning.on": "Вкл",
+  "form.reasoning.limit": "Лимит рассуждений (MRT_max)",
+  "form.reasoning.limitTooltip":
+    "Максимум токенов рассуждений на вызов из конфигурации (например, thinking budget / max reasoning tokens).",
+  "form.reasoning.measured": "Среднее фактическое MRT (замер, необязательно)",
+  "form.reasoning.measuredTooltip":
+    "Среднее число токенов рассуждений на вызов по замеру: Avg Output Tokens − A. Если 0 — берётся 50 % лимита.",
+  "form.reasoning.noteOff": "MRT = 0 (рассуждения выключены)",
+  "form.reasoning.noteAssumed": "MRT = {mrt} (допущение: 50 % лимита {limit}, без замера)",
+  "form.reasoning.noteMeasured": "MRT = {mrt} (по замеру)",
+  "form.reasoning.noteNeedLimit": "Укажите лимит рассуждений или среднее по замеру",
+  "results.mrt.title": "Рассуждения (MRT)",
+  "results.mrt.status.sla_unreachable": "SLA недостижим",
+  "results.mrt.status.input_inconsistent": "q > 1",
+  "results.mrt.sensitivity":
+    "Чувствительность: серверов при 25 / 50 / 100 % лимита — {s25} / {s50} / {s100}. Справка, на статус не влияет.",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Ошибка",
