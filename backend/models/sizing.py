@@ -230,17 +230,18 @@ class SizingInput(BaseModel):
     )
     pp_degree: Optional[conint(ge=1)] = Field(
         default=1,
-        description="Pipeline Parallelism degree (Appendix Г.4). "
-        "Модель разрезается по глубине; PP стадий выполняются последовательно. "
-        "1 = no PP. PP > 1 расширяет per-instance footprint в PP раз; "
-        "не снижает per-request latency (только инструмент memory-fit).",
+        description="Pipeline Parallelism (PP), Прил. Г.8. GPU на экземпляр = TP·PP, "
+        "где TP = Z·TP_min (внутри NVLink-домена). Память под KV считается по всем "
+        "TP·PP GPU экземпляра. Скорость экземпляра без замера — как у TP-группы одной "
+        "стадии, без выигрыша от конвейера (консервативное допущение, указывается в "
+        "parallelism_note). 1 = без PP.",
     )
     ep_degree: Optional[conint(ge=1)] = Field(
         default=1,
-        description="Expert Parallelism degree (Appendix Г.6). "
-        "Только для MoE: распределение экспертов по GPU. "
-        "1 = no EP (все эксперты на каждом GPU). "
-        "Расширяет per-instance footprint в EP раз.",
+        description="Expert Parallelism (EP), Прил. Г.8 / Г.2. Только для MoE: "
+        "распределяет экспертов внутри TP-группы (EP ≤ Z·TP_min), число GPU "
+        "экземпляра не меняет. Для dense-модели EP > 1 — ошибка валидации. "
+        "1 = без EP.",
     )
     eta_tp: Optional[confloat(gt=0.0, le=1.0)] = Field(
         default=1.0,
@@ -419,6 +420,14 @@ class SizingInput(BaseModel):
             )
         return self
 
+    def is_moe_model(self) -> bool:
+        """True for a Mixture-of-Experts model (FLD-SZ-10: EP is MoE-only)."""
+        if self.n_experts is not None and self.n_experts > 1:
+            return True
+        if self.params_moe is not None and self.params_moe > 0:
+            return True
+        return self.params_active is not None and self.params_active < self.params_billions
+
     @model_validator(mode="after")
     def _validate_moe_mla_invariants(self) -> "SizingInput":
         """Cross-field invariants for MoE / MLA configurations.
@@ -450,6 +459,12 @@ class SizingInput(BaseModel):
         ):
             raise ValueError(
                 f"k_experts ({self.k_experts}) cannot exceed n_experts ({self.n_experts})"
+            )
+        if (self.ep_degree or 1) > 1 and not self.is_moe_model():
+            raise ValueError(
+                f"ep_degree = {self.ep_degree}: Expert Parallelism применим только к MoE-модели "
+                "(задайте n_experts > 1 или params_active < params_billions) "
+                "либо уберите ep_degree"
             )
         if (
             self.kv_lora_rank is not None
@@ -547,8 +562,8 @@ class SizingOutput(BaseModel):
     )
     total_gpu_per_instance: Optional[int] = Field(
         default=None,
-        description="Общее число GPU на инстанс с учётом всех видов параллелизма "
-        "(Appendix Г.7): TP_min × Z × PP × EP.",
+        description="Общее число GPU на экземпляр (Прил. Г.8): TP_min × Z × PP. "
+        "EP число GPU не меняет.",
     )
     total_gpu_count: Optional[int] = Field(
         default=None,
@@ -558,6 +573,12 @@ class SizingOutput(BaseModel):
         default=None,
         description="Применённый множитель η_TP. При Z=1 не имеет эффекта; "
         "при Z>1 снижает effective compute throughput.",
+    )
+    parallelism_note: Optional[str] = Field(
+        default=None,
+        description="Допущения по PP/EP (Прил. Г.8): при PP > 1 скорость экземпляра "
+        "принята как у TP-группы одной стадии; EP распределяет экспертов внутри "
+        "TP-группы. None — PP и EP не заданы.",
     )
     pp_degree_used: Optional[int] = Field(
         default=None, description="Использованный pp_degree (echo, для подтверждения)."

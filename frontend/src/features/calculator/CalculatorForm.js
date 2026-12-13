@@ -215,8 +215,9 @@ const SectionTooltip = ({ text }) => {
 };
 
 // ── Agentic / RAG / Tool-use architecture presets (Appendix В.6 / Table В.1) ──
-// Each preset sets the four agentic input fields (k_calls, sp_tools, c_rag_static
-// + c_rag_dynamic, a_tool). Numbers chosen at the typical midpoint of the
+// Each preset sets all agentic input fields (k_calls, sp_tools, c_rag_static
+// + c_rag_dynamic, a_tool, parallel_branches_P) so switching presets never
+// leaves a stale value behind (FLD-SZ-12). Numbers chosen at the typical midpoint of the
 // methodology's recommended range. Reasoning_MRT stays in the Token Budget
 // section since it overlaps with non-agentic reasoning workloads.
 const AGENTIC_PRESETS = [
@@ -224,55 +225,119 @@ const AGENTIC_PRESETS = [
     id: "single_turn",
     name: "Single-turn chat",
     description: "1 LLM call per request, no tools, no RAG. Baseline.",
-    data: { k_calls: 1, sp_tools: 0, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 0 },
+    data: {
+      k_calls: 1,
+      sp_tools: 0,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "rag",
     name: "RAG",
     description: "Retrieval-augmented generation: 1-2 calls + ~3K dynamic context per call.",
-    data: { k_calls: 2, sp_tools: 100, c_rag_static: 0, c_rag_dynamic: 3000, a_tool: 0 },
+    data: {
+      k_calls: 2,
+      sp_tools: 100,
+      c_rag_static: 0,
+      c_rag_dynamic: 3000,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "agentic_rag",
     name: "Agentic RAG",
     description: "LLM picks search queries: 3 calls × ~3K context.",
-    data: { k_calls: 3, sp_tools: 100, c_rag_static: 0, c_rag_dynamic: 3000, a_tool: 0 },
+    data: {
+      k_calls: 3,
+      sp_tools: 100,
+      c_rag_static: 0,
+      c_rag_dynamic: 3000,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "cot_sc",
     name: "CoT-SC (self-consistency)",
-    description: "Chain-of-thought with 5 sample paths, majority vote.",
-    data: { k_calls: 5, sp_tools: 0, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 0 },
+    description:
+      "5 parallel chain-of-thought paths (P_par = 5, Appendix В.4.3), vote outside the LLM. If the vote is an LLM call, add one sequential call: K_calls = 2.",
+    data: {
+      k_calls: 1,
+      sp_tools: 0,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 0,
+      parallel_branches_P: 5,
+    },
   },
   {
     id: "self_refine",
     name: "Self-Refine",
     description: "5-7 iterative refinement calls (critique + revise loop).",
-    data: { k_calls: 6, sp_tools: 0, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 0 },
+    data: {
+      k_calls: 6,
+      sp_tools: 0,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "function_calling",
     name: "Function calling",
     description: "2-3 calls with tool definitions + tool_call responses.",
-    data: { k_calls: 3, sp_tools: 400, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 150 },
+    data: {
+      k_calls: 3,
+      sp_tools: 400,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 150,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "react_agent",
     name: "ReAct agent",
     description: "Thought→Action→Observation loop: 5 calls, ~1K tools, ~2K RAG.",
-    data: { k_calls: 5, sp_tools: 1000, c_rag_static: 0, c_rag_dynamic: 2000, a_tool: 150 },
+    data: {
+      k_calls: 5,
+      sp_tools: 1000,
+      c_rag_static: 0,
+      c_rag_dynamic: 2000,
+      a_tool: 150,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "multi_agent",
     name: "Multi-agent system",
     description: "CrewAI / LangGraph: 10 calls between specialized agents.",
-    data: { k_calls: 10, sp_tools: 1500, c_rag_static: 0, c_rag_dynamic: 3000, a_tool: 150 },
+    data: {
+      k_calls: 10,
+      sp_tools: 1500,
+      c_rag_static: 0,
+      c_rag_dynamic: 3000,
+      a_tool: 150,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "coding_agent",
     name: "Coding agent",
     description: "10 calls with rich tool defs and large code context (Cursor / Aider style).",
-    data: { k_calls: 10, sp_tools: 2000, c_rag_static: 0, c_rag_dynamic: 6000, a_tool: 350 },
+    data: {
+      k_calls: 10,
+      sp_tools: 2000,
+      c_rag_static: 0,
+      c_rag_dynamic: 6000,
+      a_tool: 350,
+      parallel_branches_P: 1,
+    },
   },
 ];
 
@@ -639,6 +704,9 @@ const INITIAL_FORM_DATA = {
   c_rag_static: 0,
   c_rag_dynamic: 0,
   a_tool: 0,
+  // P_par — parallel branches of one request (Appendix В.4.3), e.g. CoT-SC
+  // sample paths. Each branch counts as a session; K_calls is sequential only.
+  parallel_branches_P: 1,
   // Prefix-cache hit fraction (§3.1 H-5). 0.3 = conservative default for
   // vLLM/SGLang automatic prefix caching (system prompt + tool defs reuse).
   // Adjust higher (0.5–0.8) for stable agent system prompts, lower (0.1) for
@@ -894,6 +962,7 @@ const CalculatorForm = ({
       "c_rag_static",
       "c_rag_dynamic",
       "a_tool",
+      "parallel_branches_P",
     ];
 
     const parsedValue = parseFloat(value) || 0;
@@ -1939,6 +2008,9 @@ const CalculatorForm = ({
                     className={`block text-[10px] mt-0.5 ${isActive ? "opacity-80" : "text-muted"}`}
                   >
                     k={preset.data.k_calls}
+                    {preset.data.parallel_branches_P > 1
+                      ? `, P_par=${preset.data.parallel_branches_P}`
+                      : ""}
                     {preset.data.sp_tools ? `, tools=${preset.data.sp_tools}` : ""}
                     {preset.data.c_rag_dynamic ? `, rag=${preset.data.c_rag_dynamic}` : ""}
                   </span>
@@ -1959,6 +2031,16 @@ const CalculatorForm = ({
               "Number of LLM calls per user request. 1=single-turn / RAG. 3-10=ReAct, Self-Refine. 6-20=multi-agent. Multiplies request rate (R_eff = R × K_calls).",
             )}
           </div>
+          {renderSliderInput(
+            "parallel_branches_P",
+            "P_par (parallel branches per request)",
+            1,
+            16,
+            1,
+            formData.parallel_branches_P,
+            "",
+            "Independent branches of one request run in parallel (Appendix В.4.3): CoT-SC sample paths, parallel agents. Each branch is counted as a concurrent session (S_sim × P_par). K_calls counts sequential calls only.",
+          )}
           {renderSliderInput(
             "sp_tools",
             "Tool definitions",

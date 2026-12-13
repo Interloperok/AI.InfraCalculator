@@ -149,7 +149,7 @@ class TestPipeline:
 class TestReportPrecheck:
     @pytest.mark.parametrize(
         "override",
-        [{"pp_degree": 2}, {"ep_degree": 2}, {"eta_tp": 0.9}, {"use_pd_disagg": True}],
+        [{"pp_degree": 2}, {"eta_tp": 0.9}, {"use_pd_disagg": True}],
     )
     def test_unsupported_features_rejected(self, override):
         from fastapi import HTTPException
