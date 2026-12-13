@@ -254,6 +254,12 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
     gpu_tflops = inp.gpu_flops_Fcount
     if gpu_tflops is None:
         gpu_tflops = lookup_gpu_tflops(inp.gpu_id, inp.gpu_mem_gb)
+        if gpu_tflops <= 0:
+            raise ValidationAppError(
+                f"Для GPU {inp.gpu_id or f'с памятью {inp.gpu_mem_gb} GB'} в каталоге нет TFLOPS. "
+                "Передайте gpu_flops_Fcount (dense FP16/BF16 TFLOPS) или выберите GPU "
+                "из каталога с заполненным tflops."
+            )
     Fcount_model_flops = gpu_tflops * 1e12 * GPUcount_z if gpu_tflops > 0 else 0.0
 
     # Analytical throughput

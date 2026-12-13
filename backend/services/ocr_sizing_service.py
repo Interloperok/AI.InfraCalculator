@@ -154,6 +154,9 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
     th_pf_at_star = 0.0
     th_dec_at_star = 0.0
     sla_failure_reason: str | None = None
+    # BS=1 state with the same min(compute, memory) selection as the search;
+    # used for the failure diagnostic so t_page is not reported compute-only.
+    diag_bs1: tuple[float, float, float] | None = None
 
     if t_llm_target <= 0:
         sla_failure_reason = (
@@ -196,6 +199,8 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
                 break
 
             t_page = sl_pf_llm_eff / th_pf_sel + sl_dec_llm / th_dec_sel + inp.t_overhead_llm
+            if bs == 1:
+                diag_bs1 = (t_page, th_pf_sel, th_dec_sel)
 
             if t_page <= t_llm_target:
                 bs_real_star = bs
@@ -207,7 +212,8 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
 
         if bs_real_star == 0:
             sla_failure_reason = (
-                f"Даже при BS=1 LLM-стадия не укладывается в t_LLM^target ({t_llm_target:.3f}s)."
+                f"Даже при BS=1 LLM-стадия не укладывается в t_LLM^target ({t_llm_target:.3f}s)"
+                + (f": t_page^LLM(BS=1) = {diag_bs1[0]:.3f}s." if diag_bs1 else ".")
             )
 
     sla_pass = bs_real_star >= 1
@@ -215,7 +221,9 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
     if not sla_pass:
         # Surface diagnostic at BS=1 even on failure
         bs_real_star_for_repl = 1
-        if (
+        if t_page_at_star == float("inf") and diag_bs1 is not None:
+            t_page_at_star, th_pf_at_star, th_dec_at_star = diag_bs1
+        elif (
             t_page_at_star == float("inf")
             and th_pf_compute_branch > 0
             and th_dec_compute_instance > 0

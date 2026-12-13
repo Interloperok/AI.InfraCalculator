@@ -13,6 +13,7 @@ from typing import TypeVar
 
 from fastapi import HTTPException
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
@@ -131,7 +132,7 @@ def _call(fn: Callable[[], _T]) -> _T:
         return fn()
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
-        raise ValueError(detail) from exc
+        raise ToolError(detail) from exc
 
 
 calculator_mcp = MCPServer(
@@ -173,7 +174,7 @@ def get_llm(name: str) -> LLMInfo:
     """Fetch one curated LLM by its exact catalog name (not the Hugging Face id)."""
     entry = get_model_by_name(name)
     if entry is None:
-        raise ValueError(f"LLM not found: {name}. Call list_llms and use the exact name.")
+        raise ToolError(f"LLM not found: {name}. Call list_llms and use the exact name.")
     return entry
 
 
@@ -206,7 +207,7 @@ def list_gpus(
 
 @calculator_mcp.tool(annotations=_READ_ONLY)
 def get_gpu(gpu_id: str) -> GPUInfo:
-    """Fetch one GPU by catalog id, for example NVIDIA_H100."""
+    """Fetch one GPU by catalog id from list_gpus, for example nvidia-l40s."""
     return _call(lambda: get_gpu_details_handler(gpu_id))
 
 
