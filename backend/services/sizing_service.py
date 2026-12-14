@@ -265,11 +265,26 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
 
     S_TP_base = _s_tp(kv_free_base, GPUcount_model)
 
-    # Computation for Z × GPUcount_model GPUs (with the TP multiplier)
+    # ── Прил. Г.8 (FLD-SZ-10): PP / EP ──
+    # GPU на экземпляр = TP·PP, TP = Z·TP_min. При PP > 1 веса делятся по
+    # стадиям, поэтому память под KV — по суммарной памяти всех TP·PP GPU;
+    # KV тоже делится по слоям, шардинг/репликация по головам остаётся
+    # только на TP-измерении (_s_tp с числом GPU TP-группы). EP — только MoE,
+    # эксперты распределяются внутри TP-группы, число GPU не меняется.
     Z = inp.tp_multiplier_Z
-    GPUcount_z = Z * GPUcount_model
+    pp_deg = int(inp.pp_degree or 1)
+    ep_deg = int(inp.ep_degree or 1)
+    eta_tp_used = float(inp.eta_tp if inp.eta_tp is not None else 1.0)
+    GPUcount_z = Z * GPUcount_model  # TP-группа одной стадии
+    if ep_deg > GPUcount_z:
+        raise ValidationAppError(
+            f"ep_degree = {ep_deg} больше числа GPU TP-группы ({GPUcount_z}): "
+            "EP распределяет экспертов внутри TP-группы (Прил. Г.2, Г.8). "
+            "Уменьшите ep_degree или увеличьте tp_multiplier_Z."
+        )
+    GPUcount_inst = GPUcount_z * pp_deg  # все GPU экземпляра
     kv_free_z = calc_kv_free_per_instance_gb(
-        GPUcount_z,
+        GPUcount_inst,
         inp.gpu_mem_gb,
         inp.kavail,
         Mmodel,
@@ -278,15 +293,22 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
 
     Kbatch = calc_Kbatch(S_TP_z, S_TP_base, inp.saturation_coeff_C)
 
-    # ── Section 5.1 (P11): Pipeline / Expert parallelism extends footprint ──
-    # Total per-instance GPU count = TP × PP × EP (Appendix Г.7).
-    # PP/EP > 1 reduces instances_per_server proportionally because each
-    # instance now occupies more GPUs.
-    pp_deg = int(inp.pp_degree or 1)
-    ep_deg = int(inp.ep_degree or 1)
-    eta_tp_used = float(inp.eta_tp if inp.eta_tp is not None else 1.0)
-    Z_combined = Z * pp_deg * ep_deg
-    NcountTP = calc_instances_per_server_tp(inp.gpus_per_server, GPUcount_model, Z_combined)
+    # ── Section 5.1: instances per server with TP·PP GPUs each ──
+    NcountTP = calc_instances_per_server_tp(inp.gpus_per_server, GPUcount_model, Z * pp_deg)
+    parallelism_notes = []
+    if pp_deg > 1:
+        parallelism_notes.append(
+            f"PP = {pp_deg}: GPU на экземпляр = TP·PP = {GPUcount_z}·{pp_deg} = "
+            f"{GPUcount_inst}; память под KV — по всем {GPUcount_inst} GPU; скорость "
+            "экземпляра принята как у TP-группы одной стадии, без выигрыша от конвейера "
+            "(допущение, уточняется замером с фактической топологией)"
+        )
+    if ep_deg > 1:
+        parallelism_notes.append(
+            f"EP = {ep_deg}: эксперты распределены внутри TP-группы из {GPUcount_z} GPU, "
+            "число GPU экземпляра не меняется"
+        )
+    parallelism_note = "; ".join(parallelism_notes) or None
     Sserver = calc_sessions_per_server(NcountTP, S_TP_z)
 
     # ── Section 5.2: Servers by memory ──
@@ -789,8 +811,9 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         S_TP_base=S_TP_base,
         S_TP_z=S_TP_z,
         Kbatch=Kbatch,
-        instance_total_mem_gb=round(GPUcount_z * inp.gpu_mem_gb, 2),
-        total_gpu_per_instance=GPUcount_model * Z_combined,
+        instance_total_mem_gb=round(GPUcount_inst * inp.gpu_mem_gb, 2),
+        total_gpu_per_instance=GPUcount_inst,
+        parallelism_note=parallelism_note,
         total_gpu_count=servers_final * inp.gpus_per_server,
         eta_tp_used=eta_tp_used,
         pp_degree_used=pp_deg,

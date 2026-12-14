@@ -132,7 +132,7 @@ describe("CalculatorForm advanced sections", () => {
   });
 });
 
-describe("CalculatorForm reasoning tokens (FLD-SZ-04)", () => {
+describe("CalculatorForm reasoning tokens", () => {
   const openTokens = () => {
     fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
     fireEvent.click(screen.getByRole("button", { name: /Token Budget/i }));
@@ -185,5 +185,39 @@ describe("CalculatorForm reasoning tokens (FLD-SZ-04)", () => {
     expect(screen.getByTestId("reasoning-mrt-note")).toHaveTextContent("MRT = 900 (measured)");
     submit();
     expect(onSubmit.mock.calls[0][0].reasoning_measured_tokens).toBe(900);
+  });
+});
+
+describe("Agentic presets: CoT-SC uses parallel branches", () => {
+  const openAgentic = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("button", { name: /App Architecture pattern/i }));
+  };
+
+  it("sends P_par = 1 by default", () => {
+    const { onSubmit } = renderForm();
+    submit();
+    expect(onSubmit.mock.calls[0][0].parallel_branches_P).toBe(1);
+  });
+
+  it("CoT-SC sets P_par = 5 and K_calls = 1 instead of K_calls = 5", () => {
+    const { onSubmit } = renderForm();
+    openAgentic();
+    fireEvent.click(screen.getByRole("button", { name: /CoT-SC/ }));
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.parallel_branches_P).toBe(5);
+    expect(payload.k_calls).toBe(1);
+  });
+
+  it("switching to another preset resets P_par", () => {
+    const { onSubmit } = renderForm();
+    openAgentic();
+    fireEvent.click(screen.getByRole("button", { name: /CoT-SC/ }));
+    fireEvent.click(screen.getByRole("button", { name: /ReAct agent/ }));
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.parallel_branches_P).toBe(1);
+    expect(payload.k_calls).toBe(5);
   });
 });

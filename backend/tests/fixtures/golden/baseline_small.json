@@ -102,7 +102,8 @@
     "mrt_source": "off",
     "mrt_note": "MRT = 0 (рассуждения не заданы)",
     "mrt_sensitivity": null,
-    "mrt_sensitivity_status": null
+    "mrt_sensitivity_status": null,
+    "parallelism_note": null
   },
   "input": {
     "answer_tokens_A": 250,
