@@ -1,8 +1,8 @@
 """Assumptions the sizing applies without a measurement, and how they are reported.
 
-FLD-SZ-03: calibration row (Е.5) and which coefficients were set explicitly.
-FLD-SZ-05: workload fields left at the methodology defaults.
-FLD-SZ-11: η_TP by interconnect, applied only when an instance spans > 1 GPU.
+Calibration row and which coefficients were set explicitly, workload fields
+left at the methodology defaults, and η_TP / η_TP^bw from the interconnect
+when a TP group has more than one GPU.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Optional
 from core.methodology_constants import CALIBRATION_FIELDS, CALIBRATION_PROFILES
 from models import SizingInput
 
-# η_TP without a measurement — midpoints of the Б.1 ranges (FLD-SZ-11).
+# η_TP without a measurement — midpoints of the Б.1 ranges.
 ETA_TP_NVLINK = 0.8
 ETA_TP_PCIE = 0.5
 
@@ -56,13 +56,16 @@ def _interconnect_class(inp: SizingInput) -> Optional[str]:
     return None
 
 
+# Used when the link type cannot be told and the caller did not set the coefficient.
+ETA_TP_UNKNOWN_DEFAULT = 1.0
+
+
 def resolve_eta_tp(inp: SizingInput, gpus_per_instance: int) -> tuple[float, str]:
-    """η_TP for the compute branches and a note for the report (FLD-SZ-11).
+    """η_TP for the compute branches and a note for the report.
 
     Not applied with one GPU per instance. Without an explicit value the
-    midpoint of Б.1 for the interconnect is taken as an assumption:
-    NVLink 0.8, PCIe 0.5. Inter-node links and an unknown interconnect fall
-    back to the PCIe value (no separate value in the methodology).
+    midpoint of Б.1 for a known interconnect is taken: NVLink 0.8, PCIe 0.5,
+    inter-node 0.5. An unknown link uses 1.0 and the result is incomplete data.
     """
     if gpus_per_instance <= 1:
         if inp.eta_tp is not None and inp.eta_tp < 1.0:
@@ -87,10 +90,39 @@ def resolve_eta_tp(inp: SizingInput, gpus_per_instance: int) -> tuple[float, str
             f"η_TP = {_fmt(ETA_TP_PCIE)} (допущение: межузловой интерконнект, значения в "
             "методике нет — взято как для PCIe; уточните замером)"
         )
-    return ETA_TP_PCIE, (
-        f"η_TP = {_fmt(ETA_TP_PCIE)} (допущение: интерконнект не определён, взято как для "
-        "PCIe; задайте interconnect или выберите GPU из каталога)"
+    return ETA_TP_UNKNOWN_DEFAULT, (
+        f"η_TP = {_fmt(ETA_TP_UNKNOWN_DEFAULT)} (интерконнект не определён, "
+        "взято значение по умолчанию)"
     )
+
+
+def resolve_eta_tp_bw(inp: SizingInput, gpu_tp: int) -> float:
+    """η_TP^bw for one TP stage.
+
+    One GPU → 1. An explicit value is kept. A known link uses the bandwidth
+    table (PCIe column, otherwise NVLink, including an inter-node link, which
+    has no column of its own). An unknown link uses 1.0, the same default as
+    η_TP, and the caller marks the result incomplete.
+    """
+    from core.sizing_math import calc_eta_tp_bw
+
+    if gpu_tp <= 1:
+        return 1.0
+    if inp.eta_tp_bw is not None:
+        return float(inp.eta_tp_bw)
+    kind = _interconnect_class(inp)
+    if kind is None:
+        return 1.0
+    if kind == "pcie":
+        return float(calc_eta_tp_bw(gpu_tp, "pcie"))
+    return float(calc_eta_tp_bw(gpu_tp, "nvlink"))
+
+
+def link_left_at_default(inp: SizingInput, gpu_tp: int) -> bool:
+    """True when a multi-GPU stage had to assume 1.0 because the link is unknown."""
+    if gpu_tp <= 1 or _interconnect_class(inp) is not None:
+        return False
+    return inp.eta_tp is None or inp.eta_tp_bw is None
 
 
 # FLD-SZ-05: workload fields whose value is a methodology default, not data.

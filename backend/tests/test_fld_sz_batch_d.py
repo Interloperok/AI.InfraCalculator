@@ -94,11 +94,12 @@ class TestEtaTp:
         r = run_sizing(SizingInput(**_base(interconnect="pcie5")))
         assert r.eta_tp_used == pytest.approx(0.5)
 
-    def test_unknown_interconnect_05_with_note(self):
-        # before: η_TP 1.0 (ideal scaling) whatever the interconnect
+    def test_unknown_interconnect_is_default_and_incomplete(self):
         r = run_sizing(SizingInput(**_base()))
-        assert r.eta_tp_used == pytest.approx(0.5)
-        assert "не определён" in r.eta_tp_note
+        assert r.eta_tp_used == pytest.approx(1.0)
+        assert "по умолчанию" in r.eta_tp_note
+        assert r.sizing_status == "incomplete_data"
+        assert "interconnect" in r.missing_inputs
 
     def test_explicit_value_kept(self):
         r = run_sizing(SizingInput(**_base(eta_tp=0.9)))
@@ -199,7 +200,7 @@ class TestReportAssumptions:
             "Поля по умолчанию",
         ):
             assert label in rows, label
-        assert rows["η_TP"][0] == pytest.approx(0.5)
+        assert rows["η_TP"][0] == pytest.approx(1.0)
         assert "запасом" in rows["Рабочий батч, расчётное состояние"][1]
 
     def test_no_sla_target_stated(self):
@@ -215,6 +216,8 @@ class TestReportAssumptions:
 
 
 def test_eta_tp_not_applied_to_measured_throughput():
-    r = run_sizing(SizingInput(**_base(th_prefill_empir=5000, th_decode_empir=40)))
+    r = run_sizing(
+        SizingInput(**_base(interconnect="pcie5", th_prefill_empir=5000, th_decode_empir=40))
+    )
     assert "не применяется" in r.eta_tp_note
     assert r.th_prefill == pytest.approx(5000)

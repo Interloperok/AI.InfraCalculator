@@ -66,9 +66,8 @@ def test_pp2_kv_over_all_gpus():
 
 
 def test_pp_speed_is_one_stage_tp_group():
-    # η_TP is pinned so the comparison is the pipeline rule, not the
-    # interconnect assumption. With η_TP left unset, Z=2 falls back to 0.5
-    # and its compute matches the single-GPU stage.
+    # η_TP is pinned so the comparison is the pipeline rule. Left unset, Z=2
+    # on an unnamed link is the default 1.0 and the result is incomplete.
     pp = _run(pp_degree=2, eta_tp=1.0)
     z = _run(tp_multiplier_Z=2, eta_tp=1.0)
     assert pp.Fcount_model_tflops == pytest.approx(989.0)

@@ -719,8 +719,10 @@ const en = {
     "BW_GPU is not set: the result will be marked “incomplete data, not for budget”. Select a GPU from the catalog or enter the datasheet value.",
   "results.status.incomplete_data": "Incomplete data, not for budget",
   "results.status.incomplete_data.detail":
-    "Missing {fields}: memory-bound decode and prefill were not calculated, the estimate is preliminary and optimistic. Select a GPU from the catalog or enter the datasheet value.",
+    "Missing {fields}. What was not set is taken at its default; the estimate is preliminary and not for a budget.",
   "results.missingInput.bw_gpu_gbs": "GPU memory bandwidth (BW_GPU)",
+  "results.missingInput.interconnect":
+    "GPU interconnect (needed when a TP group has more than one GPU and η_TP or η_TP^bw is not set)",
   "results.status.input_inconsistent": "Inconsistent input",
   "results.status.input_inconsistent.detail":
     "A session cannot keep up with its own requests: check R, K_calls and latency.",

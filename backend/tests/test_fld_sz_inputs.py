@@ -149,9 +149,9 @@ def test_emp_upper_bound_warns_when_gpu_per_instance_changes():
     r = _run()
     chk = r.emp_upper_check
     assert chk["emp_model"] == 1.15 and chk["emp_kv"] == 1.2
-    # EMP 1.0 → 1 GPU and 17 servers; the upper bound → 2 GPU and 10 servers.
+    # EMP 1.0 → 1 GPU and 17 servers; the upper bound → 2 GPU and 5 servers.
     assert chk["gpu_per_instance_changed"] is True
-    assert chk["total_gpu_per_instance"] == 2 and chk["servers_final"] == 10
+    assert chk["total_gpu_per_instance"] == 2 and chk["servers_final"] == 5
     assert any("чувствителен к EMP" in w for w in r.input_warnings)
     # проверка информационная: итог и статус не меняются
     assert r.servers_final == 17 and r.sizing_status == "ok"

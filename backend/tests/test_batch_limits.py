@@ -45,8 +45,8 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 def _inp(name: str, **kw) -> dict:
     data = json.loads((GOLDEN / f"{name}_bw.json").read_text(encoding="utf-8"))["input"]
     data = {k: v for k, v in data.items() if k != "eta_tp_bw"}
-    # The published limit-batch checks use η_TP = 1. Leaving it unset applies the
-    # unknown-interconnect assumption (0.5) because these fixtures name no link.
+    # Published limit-batch checks pin η_TP = 1 so they do not depend on the link.
+    # An unset coefficient with an unknown link is also 1.0, and the result is incomplete.
     if "eta_tp" not in kw:
         data["eta_tp"] = 1.0
     elif kw["eta_tp"] is None:
@@ -207,24 +207,33 @@ def test_servers_cap():
 )
 def test_reference_server_counts(name, servers_08, servers_nvlink):
     flat = _run(name, eta_tp_bw=0.8)
-    table = _run(name)
+    table = _run(name, interconnect="nvlink")
     assert flat.servers_final == servers_08 and flat.sizing_status == "ok"
     assert table.servers_final == servers_nvlink and table.sizing_status == "ok"
     assert 0.5 < table.eta_tp_bw_used <= 1.0 and flat.eta_tp_bw_used == 0.8
 
 
-def test_unknown_interconnect_lowers_the_compute_factor():
-    """fixture-gpu names no link, so η_TP is 0.5 once the TP group has more than one GPU.
+def test_unknown_interconnect_uses_defaults_and_is_incomplete():
+    """fixture-gpu names no link. Unset η_TP and η_TP^bw are 1.0, not 0.5 and not the NVLink column.
 
-    At η_TP^bw = 0.8 the server counts are then 3 / 72 / 38, not 2 / 38 / 34.
-    The NVLink column of the bandwidth table gives 3 / 72 / 57.
+    With η_TP^bw set to 0.8 the server counts match the reference 2 / 38 / 34, and the
+    status is incomplete because η_TP itself was not set.
     """
     names = ("baseline_small", "high_load_enterprise", "long_context_compute_bound")
     at_08 = [_run(name, eta_tp=None, eta_tp_bw=0.8) for name in names]
-    table = [_run(name, eta_tp=None) for name in names]
-    assert [r.servers_final for r in at_08] == [3, 72, 38]
-    assert [r.servers_final for r in table] == [3, 72, 57]
-    assert all(r.eta_tp_used == pytest.approx(0.5) and r.sizing_status == "ok" for r in at_08)
+    both = [_run(name, eta_tp=None) for name in names]
+    assert [r.servers_final for r in at_08] == [2, 38, 34]
+    assert all(
+        r.eta_tp_used == pytest.approx(1.0)
+        and r.eta_tp_bw_used == pytest.approx(0.8)
+        and r.sizing_status == "incomplete_data"
+        and "interconnect" in r.missing_inputs
+        for r in at_08
+    )
+    assert all(
+        r.eta_tp_bw_used == pytest.approx(1.0) and r.sizing_status == "incomplete_data"
+        for r in both
+    )
 
 
 def test_high_load_reference_states():
@@ -450,12 +459,14 @@ def test_rho_pf_max_is_an_input():
     assert strict.servers_final > 38
 
 
-def test_unknown_interconnect_warns_when_tp_above_one():
-    table = _run("high_load_enterprise", gpus_per_server=8, interconnect=None)
-    flat = _run("high_load_enterprise", gpus_per_server=8, eta_tp_bw=0.8)
+def test_unknown_interconnect_does_not_use_the_nvlink_column():
+    unknown = _run("high_load_enterprise", gpus_per_server=8, interconnect=None, eta_tp=None)
+    explicit = _run("high_load_enterprise", gpus_per_server=8, eta_tp_bw=0.8)
     nvlink = _run("high_load_enterprise", gpus_per_server=8, interconnect="nvlink")
-    text = "Тип интерконнекта не задан, η_TP^bw по NVLink."
-    assert table.eta_tp_bw_used < 1.0  # TP > 1
-    assert text in table.input_warnings
-    assert text not in flat.input_warnings
-    assert text not in nvlink.input_warnings
+    assert unknown.eta_tp_bw_used == pytest.approx(1.0)
+    assert unknown.sizing_status == "incomplete_data"
+    assert "interconnect" in unknown.missing_inputs
+    assert all("NVLink" not in w for w in unknown.input_warnings)
+    assert explicit.sizing_status == "ok"
+    assert nvlink.eta_tp_bw_used == pytest.approx(0.75)
+    assert "interconnect" not in nvlink.missing_inputs

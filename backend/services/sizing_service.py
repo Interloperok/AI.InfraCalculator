@@ -14,7 +14,6 @@ from core.sizing_math import (
     calc_c_lim,
     calc_delta,
     calc_e2e_latency_load_at_batch,
-    calc_eta_tp_bw,
     calc_gpus_per_instance,
     calc_instances_per_server,
     calc_instances_per_server_tp,
@@ -53,8 +52,10 @@ from errors import ValidationAppError
 from models import BatchState, SizingInput, SizingOutput
 from services.sizing_assumptions import (
     describe_calibration,
+    link_left_at_default,
     methodology_default_fields,
     resolve_eta_tp,
+    resolve_eta_tp_bw,
 )
 from services.gpu_catalog_service import (
     lookup_gpu_bandwidth_gbs,
@@ -71,6 +72,7 @@ MRT_SENSITIVITY_SHARES = (0.25, 0.5, 1.0)
 # Human-readable names of the codes in SizingOutput.missing_inputs.
 MISSING_INPUT_LABELS: dict[str, str] = {
     "bw_gpu_gbs": "пропускная способность памяти GPU (BW_GPU)",
+    "interconnect": "тип интерконнекта GPU",
 }
 
 
@@ -580,14 +582,10 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     t_tools = float(inp.t_tools_request)
     bw_value = bw_gpu if bw_gpu is not None else 0.0
 
-    # Е.5б: BW экземпляра = BW_GPU · GPU_TP · η_TP^bw; GPU_TP — TP-группа одной стадии.
+    # BW экземпляра = BW_GPU · GPU_TP · η_TP^bw; GPU_TP — TP-группа одной стадии.
+    # Неизвестный тип связи: η_TP^bw = 1, как значение по умолчанию, а не колонка NVLink.
     gpu_tp = max(1, int(GPUcount_z))
-    if gpu_tp <= 1:
-        eta_tp_bw_used = 1.0
-    elif inp.eta_tp_bw is not None:
-        eta_tp_bw_used = float(inp.eta_tp_bw)
-    else:
-        eta_tp_bw_used = calc_eta_tp_bw(gpu_tp, inp.interconnect)
+    eta_tp_bw_used = resolve_eta_tp_bw(inp, gpu_tp)
     bw_inst = calc_bw_inst(bw_value, gpu_tp, eta_tp_bw_used)
     k_kv = calc_k_kv(gpu_tp, int(inp.num_kv_heads or 1), is_mla=is_mla)
     rho_pf_max = float(inp.rho_pf_max)
@@ -844,6 +842,8 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     missing_inputs: list[str] = []
     if bw_missing and (pf_needs_bw or dec_needs_bw):
         missing_inputs.append("bw_gpu_gbs")
+    if link_left_at_default(inp, gpu_tp):
+        missing_inputs.append("interconnect")
     incomplete = bool(missing_inputs)
     input_warnings: list[str] = []
     # The incomplete-data verdict itself travels in sizing_status +
@@ -863,11 +863,6 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
             "Статический батчинг: prefill принят не зависящим от батча (оценка), "
             "ограничение по загрузке prefill действует через время обслуживания."
         )
-
-    if gpu_tp > 1 and inp.eta_tp_bw is None:
-        ic = (inp.interconnect or "").strip().lower()
-        if not ic.startswith(("nvlink", "pcie", "infiniband", "roce")):
-            input_warnings.append("Тип интерконнекта не задан, η_TP^bw по NVLink.")
 
     # Состояние для публикации: расчётное; без него — ненагруженный экземпляр (b = 0).
     state = state_calc_d if state_calc_d is not None else st0
