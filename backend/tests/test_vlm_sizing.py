@@ -234,6 +234,87 @@ class TestVLMBatchMode:
         result = run_vlm_sizing(VLMSizingInput(**data))
         assert result.window_sufficient is False
 
+    def test_batch_pool_counts_pages_in_flight(self):
+        # 10 000 pages, 8 h, η = 0.9. Counting one page at a time gave 14 GPUs
+        # and a window that looked too short. The replica finishes BS_max pages
+        # per page-time, so the same load fits on the online GPU.
+        data = {
+            **BASELINE_VLM,
+            "mode": "combined",
+            "D_pages": 10_000.0,
+            "W_seconds": 28800.0,
+            "eta_batch": 0.9,
+        }
+        result = run_vlm_sizing(VLMSizingInput(**data))
+        assert result.t_page_vlm_at_bs_max == pytest.approx(34.1051, abs=1e-4)
+        assert result.s_tp_z == 28
+        assert result.n_gpu_vlm_online == 1
+        assert result.n_gpu_vlm_batch == 1
+        assert result.n_servers_vlm_batch == 1
+        assert result.n_gpu_vlm_total == 1
+        assert result.n_servers_vlm_total == 1
+        assert result.window_sufficient is True
+
+    def test_larger_batch_volume_still_exceeds_online_pool(self):
+        data = {
+            **BASELINE_VLM,
+            "mode": "combined",
+            "D_pages": 100_000.0,
+            "W_seconds": 28800.0,
+            "eta_batch": 0.9,
+        }
+        result = run_vlm_sizing(VLMSizingInput(**data))
+        assert result.n_gpu_vlm_online == 1
+        assert result.n_gpu_vlm_batch == 5
+        assert result.n_servers_vlm_batch == 1
+        assert result.n_gpu_vlm_total == 5
+        assert result.n_servers_vlm_total == 1
+        assert result.window_sufficient is False
+
+    def test_prefill_memory_cap_raises_batch_gpus(self):
+        # Narrow memory bandwidth and a small prefill chunk: the page rate
+        # at BS_max overstates throughput, so the pool is larger than
+        # BS_max / t_page(BS_max) alone.
+        data = {
+            **BASELINE_VLM,
+            "mode": "batch",
+            "D_pages": 1_000_000.0,
+            "W_seconds": 28800.0,
+            "eta_batch": 0.9,
+            "bw_gpu_gbs": 2039,
+            "c_pf": 16,
+            "eta_mem": 0.36,
+        }
+        result = run_vlm_sizing(VLMSizingInput(**data))
+        assert result.t_page_vlm_at_bs_max is not None
+        assert result.s_tp_z == 28
+        simple = math.ceil(
+            1_000_000 * result.t_page_vlm_at_bs_max / (result.s_tp_z * 28800.0 * 0.9)
+        )
+        assert simple == 170
+        assert result.n_gpu_vlm_batch == 251
+
+    def test_window_uses_the_prefill_cap(self):
+        # Same online pool. With a small prefill chunk the replica page rate
+        # is below BS_max / t_page, so the window that still fits without the
+        # cap is no longer long enough.
+        common = {
+            **BASELINE_VLM,
+            "mode": "combined",
+            "D_pages": 20_000.0,
+            "W_seconds": 28800.0,
+            "eta_batch": 0.9,
+            "bw_gpu_gbs": 2039,
+            "eta_mem": 0.36,
+        }
+        capped = run_vlm_sizing(VLMSizingInput(**{**common, "c_pf": 16}))
+        uncapped = run_vlm_sizing(VLMSizingInput(**{**common, "c_pf": 256}))
+        assert capped.n_gpu_vlm_online == uncapped.n_gpu_vlm_online == 4
+        assert uncapped.n_gpu_vlm_batch == 4
+        assert uncapped.window_sufficient is True
+        assert capped.n_gpu_vlm_batch == 6
+        assert capped.window_sufficient is False
+
     def test_unknown_mode_fails(self):
         data = {**BASELINE_VLM, "mode": "alien"}
         with pytest.raises(ValidationAppError):

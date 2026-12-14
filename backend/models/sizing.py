@@ -1726,8 +1726,12 @@ class VLMSizingOutput(BaseModel):
     )
     n_gpu_vlm_batch: Optional[int] = Field(
         default=None,
-        description="GPU в batch-пуле: ⌈D · t_page_at_bs_max / (W · η_batch)⌉. "
-        "None если D / W не заданы.",
+        description="GPU в batch-пуле. Реплика одновременно ведёт до BS_max страниц, "
+        "GPU добавляются целыми репликами: "
+        "N_GPU = GPU_на_реплику · ⌈D / (W · η_batch · X)⌉. "
+        "X — страницы в секунду одной реплики: максимум по размеру батча от минимума "
+        "скорости страниц и потолка prefill. Без упора prefill в память "
+        "X = BS_max / t_page(BS_max). None, если D или W не заданы.",
     )
     n_servers_vlm_batch: Optional[int] = Field(default=None, description="Серверы в batch-пуле")
     n_gpu_vlm_total: Optional[int] = Field(
@@ -1740,8 +1744,10 @@ class VLMSizingOutput(BaseModel):
     )
     window_sufficient: Optional[bool] = Field(
         default=None,
-        description="Достаточно ли окна W для batch-нагрузки на online-парке "
-        "(И.1: W ≥ D · t_page / (N_online · η_batch)). None если D/W не заданы.",
+        description="Хватает ли окна W, чтобы online-пул обработал D страниц "
+        "при той же скорости реплики X и утилизации η_batch: "
+        "W ≥ D · GPU_на_реплику / (N_GPU_online · X · η_batch). "
+        "None, если D или W не заданы.",
     )
     eta_batch_used: Optional[float] = Field(default=None, description="η_batch (echo)")
     D_pages_used: Optional[float] = Field(default=None, description="D (echo)")
@@ -2120,7 +2126,11 @@ class OCRSizingOutput(BaseModel):
     )
     n_gpu_llm_batch: Optional[int] = Field(
         default=None,
-        description="GPU в LLM batch-пуле: ⌈D · t_page_llm_at_bs_max / (W · η_batch)⌉.",
+        description="GPU в LLM batch-пуле. Реплика одновременно ведёт до BS_max страниц, "
+        "GPU добавляются целыми репликами: "
+        "N_GPU = GPU_на_реплику · ⌈D / (W · η_batch · X)⌉. "
+        "X — страницы в секунду одной реплики, с потолком по prefill. "
+        "Без этого потолка X = BS_max / t_page(BS_max).",
     )
     n_gpu_total_batch: Optional[int] = Field(
         default=None,
@@ -2144,8 +2154,10 @@ class OCRSizingOutput(BaseModel):
     )
     window_sufficient: Optional[bool] = Field(
         default=None,
-        description="Достаточно ли W для batch-нагрузки на online-парке "
-        "(И.1: проверка по LLM-стадии — она доминирует во времени).",
+        description="Хватает ли окна W, чтобы online-пул LLM-стадии обработал D страниц "
+        "при скорости реплики X и утилизации η_batch: "
+        "W ≥ D · GPU_на_реплику / (N_GPU_online · X · η_batch). "
+        "Проверка по LLM-стадии — она доминирует во времени.",
     )
     eta_batch_used: Optional[float] = Field(default=None, description="η_batch (echo)")
     D_pages_used: Optional[float] = Field(default=None, description="D (echo)")

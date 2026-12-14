@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 from core.sizing_math import (
+    calc_batch_x_lim,
     calc_demand_pool,
     calc_factor_class,
     calc_gpus_per_instance,
@@ -12,6 +13,7 @@ from core.sizing_math import (
     calc_FPS,
     calc_n_gpu_batch,
     calc_n_gpu_multiclass,
+    calc_replica_page_rate,
     calc_S_TP,
     calc_sl_dec_vlm,
     calc_sl_pf_vlm,
@@ -237,43 +239,84 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
         W_used = float(inp.W_seconds or 0)
 
         bs_max = max(1, int(s_tp_z))
-        # Per-session throughput at BS=bs_max
-        th_pf_cmp_at_max = th_pf_compute_branch / bs_max if bs_max > 0 else 0.0
-        th_dec_cmp_at_max = th_dec_compute_instance / bs_max if bs_max > 0 else 0.0
-        if bw_gpu and bw_gpu > 0:
-            th_pf_mem_at_max = calc_th_prefill_cb_mem(
-                c_pf=int(inp.c_pf or 256),
-                bw_gpu_gbs=bw_gpu,
-                eta_mem=inp.eta_mem,
-                p_effective_at_bs_plus_1=p_active,
-                b_quant=inp.bytes_per_param,
-                mkv_gb=m_kv,
-                bs_real=bs_max,
-                o_fixed_gb=inp.o_fixed,
-            )
-            th_dec_mem_at_max = calc_th_decode_mem(
-                bw_gpu_gbs=bw_gpu,
-                eta_mem=inp.eta_mem,
-                params_billions=p_active,
-                b_quant=inp.bytes_per_param,
-                mkv_gb=m_kv,
-                bs_real=bs_max,
-                o_fixed_gb=inp.o_fixed,
-            )
-        else:
-            th_pf_mem_at_max = 0.0
-            th_dec_mem_at_max = 0.0
-        th_pf_max_sel, _ = select_th_prefill(th_pf_cmp_at_max, th_pf_mem_at_max)
-        th_dec_max_sel, _ = select_th_decode(th_dec_cmp_at_max, th_dec_mem_at_max)
 
-        if th_pf_max_sel > 0 and th_dec_max_sel > 0:
-            t_page_at_bs_max = calc_t_page_vlm(
-                sl_pf_vlm_eff, th_pf_max_sel, sl_dec_vlm, th_dec_max_sel, inp.t_ovh_vlm
+        def mem_at(bs: int) -> tuple[float, float]:
+            if not bw_gpu or bw_gpu <= 0:
+                return 0.0, 0.0
+            return (
+                calc_th_prefill_cb_mem(
+                    c_pf=int(inp.c_pf or 256),
+                    bw_gpu_gbs=bw_gpu,
+                    eta_mem=inp.eta_mem,
+                    p_effective_at_bs_plus_1=p_active,
+                    b_quant=inp.bytes_per_param,
+                    mkv_gb=m_kv,
+                    bs_real=bs,
+                    o_fixed_gb=inp.o_fixed,
+                ),
+                calc_th_decode_mem(
+                    bw_gpu_gbs=bw_gpu,
+                    eta_mem=inp.eta_mem,
+                    params_billions=p_active,
+                    b_quant=inp.bytes_per_param,
+                    mkv_gb=m_kv,
+                    bs_real=bs,
+                    o_fixed_gb=inp.o_fixed,
+                ),
             )
-            n_gpu_batch_raw = calc_n_gpu_batch(D_used, t_page_at_bs_max, W_used, eta_batch_used)
+
+        def t_page_at(n: int) -> float:
+            if n <= 0:
+                return float("inf")
+            th_pf_mem, th_dec_mem = mem_at(n)
+            th_pf_sel, _ = select_th_prefill(th_pf_compute_branch / n, th_pf_mem)
+            th_dec_sel, _ = select_th_decode(th_dec_compute_instance / n, th_dec_mem)
+            return calc_t_page_vlm(sl_pf_vlm_eff, th_pf_sel, sl_dec_vlm, th_dec_sel, inp.t_ovh_vlm)
+
+        def th_pf_instance_at(b: int) -> float:
+            # Instance-level prefill: the compute branch is not divided by
+            # the number of calls. Memory is evaluated at this concurrency.
+            th_pf_mem, _ = mem_at(b)
+            th_pf, _ = select_th_prefill(th_pf_compute_branch, th_pf_mem)
+            return th_pf
+
+        # X_lim = max over 1..BS_max of min(n / t_page(n), Th_pf(n-1) / SL_pf).
+        # The prefill term is the ceiling when prefill is memory-bound.
+        # When that ceiling does not bind and the page rate peaks at BS_max,
+        # X_lim = BS_max / t_page(BS_max).
+        page_rates: list[float] = []
+        t_at_max = float("inf")
+        for n in range(1, bs_max + 1):
+            t_n = t_page_at(n)
+            if n == bs_max:
+                t_at_max = t_n
+            page_rates.append(
+                calc_replica_page_rate(n, t_n, th_pf_instance_at(n - 1), sl_pf_vlm_eff)
+            )
+        x_lim = calc_batch_x_lim(page_rates)
+        if math.isfinite(t_at_max):
+            t_page_at_bs_max = t_at_max
+        if x_lim > 0:
+            t_page_arg = t_at_max if math.isfinite(t_at_max) else 0.0
+            n_gpu_batch_raw = calc_n_gpu_batch(
+                D_used,
+                t_page_arg,
+                W_used,
+                eta_batch_used,
+                bs_max=bs_max,
+                gpus_per_replica=GPUcount_z,
+                pages_per_sec_per_replica=x_lim,
+            )
             n_gpu_batch = None if n_gpu_batch_raw is math.inf else int(n_gpu_batch_raw)
             window_ok = calc_window_sufficient(
-                W_used, D_used, t_page_at_bs_max, n_gpu_online, eta_batch_used
+                W_used,
+                D_used,
+                t_page_arg,
+                n_gpu_online,
+                eta_batch_used,
+                bs_max=bs_max,
+                gpus_per_replica=GPUcount_z,
+                pages_per_sec_per_replica=x_lim,
             )
 
         if n_gpu_batch is not None:

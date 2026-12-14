@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- VLM and OCR batch pools treated the page time at `BS_max` as the time one
+  GPU spends on one page. A replica that keeps `BS_max` pages in flight
+  finishes that many pages per page-time, and a replica may hold more than
+  one GPU, so the pool was high by about `BS_max / GPUs per replica`.
+  The count is now GPUs per replica times the replicas needed to finish
+  `D` pages in the window:
+  `N_GPU = GPUs_per_replica · ⌈D / (W · η_batch · X)⌉`.
+  `X` is the best pages per second of one replica over batch sizes up to
+  `BS_max`, capped when prefill is limited by memory. Without that cap,
+  `X = BS_max / t_page(BS_max)`. The window check uses the same rate.
+  The OCR pool is unchanged: its rate is already pages per second per GPU.
+  On the combined-window example, 10 000 pages that previously needed
+  14 GPUs now fit on 1 GPU (the online pool). The example volume is
+  100 000 pages so the batch pool is still larger than online: 5 GPUs,
+  and the 8-hour window is still too short for the single online GPU.
+
 ### Changed
 
 - The batch and server count by compute use a limit batch `b_lim`: the minimum of
@@ -243,9 +261,14 @@ per-GPU throughput.
 Adds batch-mode and combined-deployment sizing to both `/v1/size-vlm`
 and `/v1/size-ocr` endpoints. Batch mode evaluates per-page time at
 `BS = BS_max` (steady-state, no SLA constraint) and sizes the pool by
-window economics: `N_GPU^stage,batch = ⌈D · t_page / (W · η_batch)⌉`.
-Combined deployment takes per-pool max of online and batch counts —
-non-overlapping windows reuse the same hardware where possible.
+window economics. Combined deployment takes per-pool max of online and
+batch counts — non-overlapping windows reuse the same hardware where
+possible.
+
+The original pool formula `⌈D · t_page / (W · η_batch)⌉` counted one page
+at a time. See Unreleased: a replica finishes `BS_max` pages per page-time,
+GPUs are added in whole replicas, and prefill can cap the page rate. The
+window check uses that same rate.
 
 **Added:**
 - `core.sizing_math.calc_n_gpu_batch(d, t_page_at_bs_max, w, eta_batch)`:
