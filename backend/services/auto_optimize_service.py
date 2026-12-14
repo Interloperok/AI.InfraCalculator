@@ -293,7 +293,7 @@ def auto_optimize(inp: AutoOptimizeInput) -> AutoOptimizeResponse:
                 servers_final=item["servers"],
                 total_gpus=item["total_gpus"],
                 servers_by_memory=item["result"].servers_by_memory,
-                servers_by_compute=item["result"].servers_by_compute,
+                servers_by_compute=item["result"].servers_by_compute or 0,
                 sessions_per_server=item["result"].sessions_per_server,
                 instances_per_server_tp=item["result"].instances_per_server_tp,
                 th_server_comp=round(item["result"].th_server_comp, 4),
