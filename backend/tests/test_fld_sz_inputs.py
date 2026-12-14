@@ -49,8 +49,12 @@ def test_missing_bw_marks_incomplete_data_instead_of_ok():
     s2 = dict(system_prompt_tokens_SP=300, dialog_turns=1, rps_per_session_R=0.05)
     full = _run(internal_users=3000, **s2)
     nobw = _run(internal_users=3000, bw_gpu_gbs=None, **s2)
-    # с BW: 174 сервера (input_inconsistent); без BW раньше — 15 серверов, «ok»
-    assert full.servers_final == 174 and full.sizing_status == "input_inconsistent"
+    # с BW: R = 0,05 выше R_max ≈ 0,0453 — вход противоречив, серверы по вычислениям не считаются
+    # (было: 174 сервера, input_inconsistent); без BW раньше — 15 серверов, «ok»
+    assert full.sizing_status == "input_inconsistent"
+    assert full.servers_by_compute is None and full.servers_final == full.servers_by_memory == 15
+    assert full.r_max == pytest.approx(0.0453, abs=1e-4)
+    assert full.state_calc is None and full.state_nom is None
     assert nobw.servers_final == 15
     assert nobw.sizing_status == "incomplete_data"
     assert nobw.missing_inputs == ["bw_gpu_gbs"]
@@ -99,8 +103,9 @@ def test_moe_without_layout_uses_p_total_upper_bound():
     # было: P_eff = P_active 3,3 → Th_dec 70,0, servers_by_compute 3
     assert r.moe_upper_bound_used is True
     assert r.p_effective_used == pytest.approx(30.5)
-    assert r.th_decode == pytest.approx(16.84, abs=0.01)
-    assert r.servers_by_compute == 9
+    # th_decode — на вызов в расчётном состоянии (рабочий батч ≈ 15,5), P_eff = P_total
+    assert r.th_decode == pytest.approx(17.87, abs=0.01)
+    assert r.servers_by_compute == 10  # было 9 (итерация по числу серверов)
     assert r.FPS_flops_per_token == pytest.approx(2 * 3.3e9)  # compute — по P_active
     assert any("верхняя оценка P_total" in w for w in r.input_warnings)
 
@@ -144,9 +149,9 @@ def test_emp_upper_bound_warns_when_gpu_per_instance_changes():
     r = _run()
     chk = r.emp_upper_check
     assert chk["emp_model"] == 1.15 and chk["emp_kv"] == 1.2
-    # EMP 1,0 → 1 GPU на экземпляр, 17 серверов; EMP_model 1,15 → 2 GPU, 5 серверов
+    # EMP 1.0 → 1 GPU and 17 servers; the upper bound → 2 GPU and 10 servers.
     assert chk["gpu_per_instance_changed"] is True
-    assert chk["total_gpu_per_instance"] == 2 and chk["servers_final"] == 5
+    assert chk["total_gpu_per_instance"] == 2 and chk["servers_final"] == 10
     assert any("чувствителен к EMP" in w for w in r.input_warnings)
     # проверка информационная: итог и статус не меняются
     assert r.servers_final == 17 and r.sizing_status == "ok"

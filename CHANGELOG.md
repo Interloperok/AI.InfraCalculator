@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The batch and server count by compute use a limit batch `b_lim`: the minimum of
+  the memory, prefill-load, session-rate and SLA limits. The `BS_max` iteration and
+  the SLA-fit loop are removed. The result has a design state and a nominal state.
+- Decode and prefill throughput by memory use the effective bandwidth of a
+  tensor-parallel instance (`eta_tp_bw`, new optional input) and the KV-cache
+  replication factor. New optional input `rho_pf_max` (default 0.85).
+- `sizing_status` has new values: `low_instance_memory`,
+  `frequency_margin_unreachable`, `result_sensitive`. `BS_real` is now a number
+  with a fraction and `servers_by_compute` can be `null` (async mode, low memory).
+
+### Removed
+
+- Output fields `iteration_count`, `iteration_status`, `servers_trajectory`,
+  `servers_before_sla_fit`, `sla_fit_status`. Input `sla_fit_servers` is ignored.
+
 ## [1.6.0] - 2026-10-01
 
 ### Added

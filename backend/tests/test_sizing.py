@@ -4,9 +4,10 @@ Server sizing tests — based on the reference Excel calculator.
 All expected values are taken from Excel screenshots:
 - 500,000 users, 32B model, 80 GiB GPU × 8, Z=4
 - MRT=0 (no reasoning tokens)
-- Result: 23 servers (by memory = 23, by compute = 5)
+- Memory part: 22 servers; the compute part is recomputed for the limit-batch methodology
 """
 
+import math
 import sys
 import os
 import pytest
@@ -130,14 +131,19 @@ EXCEL_EXPECTED = dict(
     # K_batch (instance compute ceiling at BS = 1).
     th_prefill=3682.7807525413077,  # 1248e12·0.2 / (64e9 + 4·64·4096·3600)
     th_dec_compute_instance=2753.5865,  # 1248e12·0.15 / (64e9 + 4·64·4096·(3600+199.5))
-    th_decode=48.30853450570151,  # per-session at converged BS=57 (compute-bound)
-    BS_real=57,  # min(S_TP_z=57, ceil(2500/(2·22))=57) — memory-tight
-    iteration_count=1,  # Servers^(1) = max(22, comp(22)=6) = 22 = Servers^(0)
-    Cmodel=6.157081646761894,
-    th_server_comp=12.314163293523787,  # NcountTP=2 × Cmodel
-    Servers_comp=6,  # ceil(2500 × 0.02 × 1.25 / 12.31) = 6
+    # Methodology with the limit batch (no BW_GPU → compute-only; ρ_pf^max = 0.85):
+    # W(b) = SL_pf_eff/Th_pf + T_dec·(b+1)/Th_dec^analyt; b_lim = 1.11747 (prefill, ρ_pf = 0.85);
+    # C_lim = C(b_lim) = 0.869545; Servers_comp = ceil(2500·0.02·1.25 / (2·0.869545)) = 36.
+    # Hand-checked: tests/test_sizing.py::TestLimitBatchReference.
+    th_decode=1301.7622402599382,  # Th_dec^analyt / (BS_real + 1), BS_real = 1.1153
+    BS_real=1.1153,  # root of C(b) = λ_inst at Servers = 36
+    b_lim=1.1175,
+    Cmodel=0.8680555555555556,  # C(BS_real)
+    C_lim=0.869545455461142,  # C(b_lim)
+    th_server_comp=1.739090910922284,  # NcountTP × C_lim
+    Servers_comp=36,  # ceil(62.5 / 1.739)
     # Section 8
-    Servers_final=22,
+    Servers_final=36,
 )
 
 
@@ -284,7 +290,7 @@ class TestSection6Compute:
 
     def test_th_server_comp(self):
         """Th_server = NcountTP × Cmodel (Section 6.3, change 8: N_model_TP=Z)."""
-        result = calc_th_server_comp(EXCEL_EXPECTED["NcountTP"], EXCEL_EXPECTED["Cmodel"])
+        result = calc_th_server_comp(EXCEL_EXPECTED["NcountTP"], EXCEL_EXPECTED["C_lim"])
         assert result == pytest.approx(EXCEL_EXPECTED["th_server_comp"], rel=1e-4)
 
     def test_servers_by_compute(self):
@@ -375,11 +381,12 @@ class TestFullPipeline:
             EXCEL_EXPECTED["th_dec_compute_instance"], rel=1e-4
         )
 
-    def test_BS_real_converged(self, excel_result):
-        assert excel_result.BS_real == EXCEL_EXPECTED["BS_real"]
+    def test_BS_real_working_batch(self, excel_result):
+        assert excel_result.BS_real == pytest.approx(EXCEL_EXPECTED["BS_real"], abs=1e-3)
 
-    def test_iteration_count(self, excel_result):
-        assert excel_result.iteration_count == EXCEL_EXPECTED["iteration_count"]
+    def test_b_lim(self, excel_result):
+        assert excel_result.b_lim == pytest.approx(EXCEL_EXPECTED["b_lim"], abs=1e-3)
+        assert excel_result.b_lim_constraint == "prefill"
 
     def test_Cmodel(self, excel_result):
         assert excel_result.Cmodel_rps == pytest.approx(EXCEL_EXPECTED["Cmodel"], rel=1e-4)
@@ -394,6 +401,30 @@ class TestFullPipeline:
 
     def test_servers_final(self, excel_result):
         assert excel_result.servers_final == EXCEL_EXPECTED["Servers_final"]
+
+
+class TestLimitBatchReference:
+    """Independent hand calculation of the limit batch for EXCEL_INPUT (no BW_GPU)."""
+
+    def test_limit_batch_matches_closed_form(self):
+        th_pf = 3682.7807525413077
+        th_dec_analyt = 2753.5865
+        sl_pf_eff, t_dec, rho_max = 3600.0, 400.0, 0.85
+
+        def w(b):
+            return sl_pf_eff / th_pf + t_dec * (b + 1) / th_dec_analyt
+
+        def rho(b):
+            return b * (sl_pf_eff / th_pf) / w(b)
+
+        lo, hi = 0.0, 56.0
+        for _ in range(100):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if rho(mid) <= rho_max else (lo, mid)
+        out = run_sizing(SizingInput(**EXCEL_INPUT))
+        assert out.b_lim == pytest.approx(lo, abs=1e-3)
+        servers = math.ceil(2500 * 0.02 * 1.25 / (2 * lo / w(lo)))
+        assert out.servers_by_compute == servers == 36
 
 
 # ═══════════════════════════════════════════════════════════

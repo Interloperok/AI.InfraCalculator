@@ -696,9 +696,9 @@ const en = {
   "results.sla.notSetDetail":
     "No SLA target was set, so no check was made. Computed TTFT and e2e are shown below.",
   "results.assumptions.title": "Calculation assumptions",
-  "results.assumptions.bsReal": "BS_real — upper bound from sessions",
+  "results.assumptions.bsReal": "BS_real — calls in work",
   "results.assumptions.bsRealNote":
-    "All open sessions of an instance, not a measured number of concurrent requests",
+    "Average number of other calls already in work when a new call arrives, not the number of open sessions",
   "results.assumptions.userRpm": "User requests, RPM",
   "results.assumptions.llmRpm": "Model calls, LLM RPM",
   "results.assumptions.rpmNote": "LLM RPM = user requests × P_par × K_calls",
@@ -721,11 +721,38 @@ const en = {
   "results.status.incomplete_data.detail":
     "Missing {fields}: memory-bound decode and prefill were not calculated, the estimate is preliminary and optimistic. Select a GPU from the catalog or enter the datasheet value.",
   "results.missingInput.bw_gpu_gbs": "GPU memory bandwidth (BW_GPU)",
-  "results.status.input_inconsistent": "Inconsistent input (q > 1)",
+  "results.status.input_inconsistent": "Inconsistent input",
   "results.status.input_inconsistent.detail":
-    "A session cannot serve its own requests: check R, K_calls and latency.",
+    "A session cannot keep up with its own requests: check R, K_calls and latency.",
+  "results.status.low_instance_memory": "Low memory per instance",
+  "results.status.low_instance_memory.detail":
+    "After the model weights are placed, almost no memory is left for sessions, so the per-instance batch is practically zero. Add GPU memory, more GPUs per instance, or reduce the context.",
   "results.status.sla_unreachable": "SLA unreachable",
-  "results.status.sla_unreachable.detail": "Adding servers did not meet the SLA target.",
+  "results.status.sla_unreachable.detail": "The SLA target is not met even when adding servers.",
+  "results.status.frequency_margin_unreachable": "Request-rate margin unreachable",
+  "results.status.frequency_margin_unreachable.detail":
+    "The required request-rate margin of a session cannot be reached on this configuration; the result uses the nominal rate.",
+  "results.status.result_sensitive": "Result is sensitive to inputs",
+  "results.status.result_sensitive.detail":
+    "A small change of the inputs (margin δ = {delta}) noticeably changes the server count. Treat the result as an estimate and verify the inputs.",
+  "results.constraint.memory": "Memory",
+  "results.constraint.prefill": "Prefill throughput",
+  "results.constraint.session_rate": "Session request rate",
+  "results.constraint.sla": "SLA",
+  "results.detailed.bLim": "Limit batch (b_lim)",
+  "results.detailed.bLimConstraint": "Batch is limited by",
+  "results.detailed.delta": "Margin δ",
+  "results.detailed.serversCap": "Servers by session flow",
+  "results.detailed.serversUnconstrained": "Servers without the limit (reference)",
+  "results.state.calc": "Design state",
+  "results.state.nom": "Nominal state",
+  "results.state.upperBound": "upper bound",
+  "results.state.batch": "Batch in work",
+  "results.state.rhoPf": "Prefill load (ρ)",
+  "results.state.ttft": "TTFT",
+  "results.state.e2e": "e2e latency",
+  "results.state.q": "Session load (q)",
+  "results.state.notApplicable": "not applicable",
   "results.status.warnings": "Assumptions and warnings",
   "results.sla.blocked": "SLA not checked: incomplete data",
 

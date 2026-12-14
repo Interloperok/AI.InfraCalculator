@@ -54,14 +54,14 @@ def test_base_unchanged():
 
 
 def test_pp2_kv_over_all_gpus():
-    # До: 34 сервера, KV 5,9052 GiB (только TP-группа), BS 6.
-    # После: KV по 2 GPU → 77,9052 GiB, BS 40, 5 серверов.
+    # KV is reserved on both pipeline GPUs. The working batch is calls in
+    # flight, so it is no longer the session count.
     out = _run(pp_degree=2)
     assert out.total_gpu_per_instance == 2
     assert out.kv_free_per_instance_tp_gb == pytest.approx(77.9052, abs=1e-4)
     assert out.instance_total_mem_gb == 160.0
-    assert out.BS_real == 40
-    assert out.servers_final == 5
+    assert out.BS_real == pytest.approx(14.3071, abs=1e-3)
+    assert out.servers_final == 10
     assert out.sizing_status == "ok"
 
 
@@ -79,10 +79,9 @@ def test_pp_speed_is_one_stage_tp_group():
 
 
 def test_pp4():
-    # До: 67 серверов. После: 9.
     out = _run(pp_degree=4)
     assert out.total_gpu_per_instance == 4
-    assert out.servers_final == 9
+    assert out.servers_final == 19
 
 
 def test_ep_rejected_for_dense():
@@ -97,11 +96,10 @@ def test_ep_must_fit_tp_group():
 
 
 def test_ep_does_not_change_gpu_count_for_moe():
-    # До: MoE Z2 EP2 → 8 серверов, 4 GPU/экз. После: как без EP — 4 и 2.
     base = _run(**MOE, tp_multiplier_Z=2)
     ep = _run(**MOE, tp_multiplier_Z=2, ep_degree=2)
     assert ep.total_gpu_per_instance == base.total_gpu_per_instance == 2
-    assert ep.servers_final == base.servers_final == 4
+    assert ep.servers_final == base.servers_final == 3
     assert ep.ep_degree_used == 2
     assert "число GPU экземпляра не меняется" in ep.parallelism_note
 

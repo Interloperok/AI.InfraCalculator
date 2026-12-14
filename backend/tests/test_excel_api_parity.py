@@ -89,27 +89,17 @@ SCENARIOS = {
     "tp2_eta_set": _v(tp_multiplier_Z=2, eta_tp=0.7),
 }
 
+# Ячейки, не зависящие от способа расчёта батча и числа серверов по вычислениям. Формулы
+# листов Sizing / Iterations считают число серверов итерацией (прежний порядок расчёта) и
+# не равны итогу API: источник итога для бюджета — лист «Итог API».
 CELLS = {
     "servers_by_memory": "Sizing!D22",
-    "servers_by_compute": "Sizing!D53",
-    "servers_final": "Sizing!D68",
-    "BS_real": "Sizing!D28",
-    "iteration_count": "Iterations!B29",
-    "iteration_status": "Iterations!B28",
-    "th_prefill": "Sizing!D33",
-    "th_decode": "Sizing!D38",
-    "Cmodel_rps": "Sizing!D39",
-    "ttft_analyt": "Sizing!D59",
-    "ttft_bs1": "Sizing!D65",
-    "e2e_latency_analyt": "Sizing!D61",
-    "e2e_latency_load": "Sizing!D62",
     "peak_rpm": "Sizing!D76",
     "peak_tpm_input": "Sizing!D78",
     "peak_tpm_output": "Sizing!D79",
     "SL_sequence_length": "Sizing!D6",
     "SL_pf_input_length": "Inputs!D21",
     "kv_per_session_gb": "Sizing!D7",
-    "rho_pf": "Sizing!D57",
 }
 REL_TOL = 1e-3  # API rounds published floats to 4 decimals
 
@@ -142,27 +132,24 @@ def _cell(wb, ref):
     return wb[sheet][cell].value
 
 
+def _api_sheet(ws):
+    return {row[0].value: row[1].value for row in ws.iter_rows(min_row=5) if row[0].value}
+
+
 @pytest.mark.parametrize("name", list(SCENARIOS))
 def test_excel_matches_api(recalculated, name):
-    # Формулы Excel — §6.4 без подбора под SLA, проверка SLA одного вызова
-    api = run_sizing(
-        SizingInput(**{**SCENARIOS[name], "sla_fit_servers": False, "e2e_sla_scope": "call"})
-    ).model_dump()
-    wb = recalculated[name]
     final = run_sizing(SizingInput(**SCENARIOS[name]))
-    ws = wb["Итог API"]
-    assert ws["B5"].value == final.servers_final and ws["B15"].value == final.sizing_status
+    api = final.model_dump()
+    wb = recalculated[name]
+    sheet = _api_sheet(wb["Итог API"])
+    assert sheet["Servers_final"] == final.servers_final
+    assert sheet["Статус результата"] == final.sizing_status
+    assert sheet["Серверов по памяти"] == final.servers_by_memory
+    assert sheet["Серверов по вычислениям"] == final.servers_by_compute
+    assert sheet["Предельный батч b_lim"] == final.b_lim
     for key, ref in CELLS.items():
         expected, actual = api.get(key), _cell(wb, ref)
         if expected is None:
             continue
-        if isinstance(expected, str):
-            assert actual == expected, f"{key}: Excel {actual!r} != API {expected!r}"
-            continue
         assert isinstance(actual, (int, float)), f"{key}: Excel {actual!r}"
         assert actual == pytest.approx(expected, rel=REL_TOL, abs=1e-4), key
-    verdict = str(_cell(wb, "Sizing!D73"))
-    if api["ttft_sla_target"] is None and api["e2e_latency_sla_target"] is None:
-        assert verdict.startswith("n/a")
-    else:
-        assert verdict.startswith("✓") == bool(api["sla_passed"]), verdict

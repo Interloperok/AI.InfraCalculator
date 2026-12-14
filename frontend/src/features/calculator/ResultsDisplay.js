@@ -26,6 +26,14 @@ import { useT } from "../../contexts/I18nContext";
 import MigHintBadge from "./MigHintBadge";
 
 // ── Helpers ────────────────────────────────────────────────────────────
+// Statuses shown as a warning (amber) rather than an error (red).
+const SOFT_STATUSES = new Set([
+  "incomplete_data",
+  "frequency_margin_unreachable",
+  "result_sensitive",
+  "low_instance_memory",
+]);
+
 // Number formatter — compact form for large counts (16.8K, 2.3M …).
 const fmt = (v, digits = 2) => {
   if (v === undefined || v === null || isNaN(v)) return "0";
@@ -264,12 +272,12 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       )}
 
-      {/* ── Sizing status (FLD-SZ-09): non-ok statuses + input assumptions ── */}
+      {/* ── Sizing status: non-ok statuses + input assumptions ── */}
       {results.sizing_status && results.sizing_status !== "ok" && (
         <div
           data-testid="sizing-status-banner"
           className={`rounded-lg px-3 py-2.5 border flex items-start gap-2 ${
-            results.sizing_status === "incomplete_data"
+            SOFT_STATUSES.has(results.sizing_status)
               ? "bg-warning-soft border-warning/30 text-warning"
               : "bg-danger-soft border-danger/30 text-danger"
           }`}
@@ -286,8 +294,16 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
                     return label === key ? code : label;
                   })
                   .join(", "),
+                delta: fmt(results.delta, 2),
               })}
             </p>
+            {(results.status_flags || [])
+              .filter((flag) => flag !== results.sizing_status)
+              .map((flag) => (
+                <p key={flag} data-testid="sizing-status-extra" className="opacity-90 mt-1">
+                  {t(`results.status.${flag}`)}
+                </p>
+              ))}
           </div>
         </div>
       )}
@@ -380,7 +396,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
           className="result-tile bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl p-4 sm:p-6 text-white shadow-lg flex flex-col sm:min-h-[170px] overflow-hidden"
           title={interp(t("results.infrastructure.maxMemComp"), {
             mem: results.servers_by_memory || 0,
-            comp: results.servers_by_compute || 0,
+            comp: results.servers_by_compute ?? "—",
           })}
         >
           <MetricLabel tooltip={t("results.infrastructure.tooltip")} tooltipAlign="left" onColor>
@@ -582,7 +598,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
               <div>
                 <dt className="text-muted">{t("results.assumptions.bsReal")}</dt>
                 <dd className="font-semibold text-fg">
-                  {fmt(results.BS_real, 0)}
+                  {fmt(results.BS_real, 2)}
                   <span className="block text-xs font-normal text-muted">
                     {t("results.assumptions.bsRealNote")}
                   </span>
@@ -1081,10 +1097,64 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
                 <span className="text-sm font-semibold text-fg">
                   {t("results.detailed.serversByCompute")}
                 </span>
-                <span className="text-sm font-semibold tabular-nums text-success">
-                  {results.servers_by_compute || 0}
+                <span
+                  data-testid="servers-by-compute"
+                  className="text-sm font-semibold tabular-nums text-success"
+                >
+                  {results.servers_by_compute ?? "—"}
                 </span>
               </div>
+              {results.b_lim != null && (
+                <div data-testid="batch-limit-block">
+                  <StatRow label={t("results.detailed.bLim")} value={fmt(results.b_lim, 3)} />
+                  {results.b_lim_constraint && (
+                    <StatRow
+                      label={t("results.detailed.bLimConstraint")}
+                      value={t(`results.constraint.${results.b_lim_constraint}`)}
+                    />
+                  )}
+                  {results.delta != null && (
+                    <StatRow label={t("results.detailed.delta")} value={fmt(results.delta, 3)} />
+                  )}
+                  {results.servers_cap != null && (
+                    <StatRow label={t("results.detailed.serversCap")} value={results.servers_cap} />
+                  )}
+                  {results.servers_unconstrained != null && (
+                    <StatRow
+                      label={t("results.detailed.serversUnconstrained")}
+                      value={results.servers_unconstrained}
+                    />
+                  )}
+                  {[
+                    ["calc", results.state_calc],
+                    ["nom", results.state_nom],
+                  ].map(([key, st]) =>
+                    st ? (
+                      <div
+                        key={key}
+                        data-testid={`batch-state-${key}`}
+                        className="mt-2 pt-2 border-t border-border"
+                      >
+                        <p className="text-xs font-semibold text-muted mb-1">
+                          {t(`results.state.${key}`)}
+                          {st.is_upper_bound ? ` (${t("results.state.upperBound")})` : ""}
+                        </p>
+                        <StatRow label={t("results.state.batch")} value={fmt(st.bs_real, 2)} />
+                        <StatRow label={t("results.state.rhoPf")} value={fmt(st.rho_pf, 3)} />
+                        <StatRow label={t("results.state.ttft")} value={`${fmt(st.ttft, 2)} s`} />
+                        <StatRow
+                          label={t("results.state.e2e")}
+                          value={`${fmt(st.e2e_load, 2)} s`}
+                        />
+                        <StatRow
+                          label={t("results.state.q")}
+                          value={st.q == null ? t("results.state.notApplicable") : fmt(st.q, 3)}
+                        />
+                      </div>
+                    ) : null,
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

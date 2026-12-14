@@ -109,8 +109,9 @@ def test_report_writes_effective_mrt_and_note() -> None:
 
     wb = openpyxl.load_workbook(buf)
     assert wb["Inputs"]["D18"].value == 2048
+    sheet = wb["Итог API"]
     values = [
-        tuple(c.value for c in row[:3]) for row in wb["Итог API"].iter_rows(min_row=1, max_row=40)
+        tuple(c.value for c in row[:3]) for row in sheet.iter_rows(min_row=1, max_row=sheet.max_row)
     ]
     assert (
         "MRT, токены",
@@ -123,9 +124,8 @@ def test_report_writes_effective_mrt_and_note() -> None:
 def test_sensitivity_marks_points_that_miss_the_sla() -> None:
     """7B / A100 preset without BW.
 
-    Servers at 25 / 50 / 100 % of the limit stay 5 / 10 / 1. Without bandwidth
-    every point is incomplete data, so the 100 % point is not shown as a bare
-    cheaper server count.
+    Servers at 25 / 50 / 100 % of the limit are 1 / 2 / 1. Without bandwidth
+    every point is incomplete data, so none of them is shown as a bare ok count.
     """
     inp = SizingInput(
         internal_users=2000,
@@ -174,9 +174,9 @@ def test_sensitivity_marks_points_that_miss_the_sla() -> None:
         reasoning_limit_tokens=4096,
     )
     r = run_sizing(inp)
-    assert r.servers_final == 10 and r.sizing_status == "incomplete_data"
+    assert r.servers_final == 2 and r.sizing_status == "incomplete_data"
     assert r.missing_inputs == ["bw_gpu_gbs"]
-    assert r.mrt_sensitivity == {"25": 5, "50": 10, "100": 1}
+    assert r.mrt_sensitivity == {"25": 1, "50": 2, "100": 1}
     assert r.mrt_sensitivity_status == {
         "25": "incomplete_data",
         "50": "incomplete_data",

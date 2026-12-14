@@ -209,7 +209,7 @@ describe("ResultsDisplay", () => {
     const block = screen.getByTestId("assumptions");
     expect(block).toHaveTextContent("User requests, RPM150");
     expect(block).toHaveTextContent("Model calls, LLM RPM750");
-    expect(block).toHaveTextContent("BS_real — upper bound from sessions42");
+    expect(block).toHaveTextContent("BS_real — calls in work42.00");
     expect(block).toHaveTextContent("η_TP = 0,8");
     expect(block).toHaveTextContent("set explicitly: eta_prefill");
     expect(screen.getByTestId("default-fields")).toHaveTextContent("SP — системный промпт");
@@ -249,5 +249,56 @@ describe("ResultsDisplay", () => {
     );
     expect(screen.queryByTestId("sizing-status-banner")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sla-blocked-badge")).not.toBeInTheDocument();
+  });
+  it("shows the limit batch, constraint and both states without internal codes", () => {
+    const state = {
+      load_label: "calc",
+      is_upper_bound: true,
+      bs_real: 9,
+      rho_pf: 0.1723,
+      ttft: 0.6886,
+      e2e_load: 30.3522,
+      q: 0.9864,
+    };
+    const results = {
+      ...baseResults,
+      sizing_status: "result_sensitive",
+      status_flags: ["result_sensitive", "low_instance_memory"],
+      delta: 0.0812,
+      b_lim: 9.6092,
+      b_lim_constraint: "session_rate",
+      servers_cap: 34,
+      servers_unconstrained: null,
+      state_calc: state,
+      state_nom: { ...state, load_label: "nom", is_upper_bound: false, q: null },
+    };
+    render(<ResultsDisplay results={results} loading={false} error={null} inputData={null} />);
+
+    const banner = screen.getByTestId("sizing-status-banner");
+    expect(banner).toHaveTextContent("Result is sensitive to inputs");
+    expect(banner).toHaveTextContent("0.08");
+    expect(screen.getByTestId("sizing-status-extra")).toHaveTextContent("Low memory per instance");
+    expect(banner).not.toHaveTextContent(/FLD-SZ|MET-0|§/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Compute Path" }));
+    const block = screen.getByTestId("batch-limit-block");
+    expect(block).toHaveTextContent("9.609");
+    expect(block).toHaveTextContent("Session request rate");
+    expect(block).toHaveTextContent("Servers by session flow");
+    expect(screen.getByTestId("batch-state-calc")).toHaveTextContent("upper bound");
+    expect(screen.getByTestId("batch-state-nom")).toHaveTextContent("not applicable");
+  });
+
+  it("renders a dash when the compute server count is not available", () => {
+    render(
+      <ResultsDisplay
+        results={{ ...baseResults, servers_by_compute: null }}
+        loading={false}
+        error={null}
+        inputData={null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compute Path" }));
+    expect(screen.getByTestId("servers-by-compute")).toHaveTextContent("—");
   });
 });

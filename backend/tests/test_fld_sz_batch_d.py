@@ -200,7 +200,7 @@ class TestReportAssumptions:
         ):
             assert label in rows, label
         assert rows["η_TP"][0] == pytest.approx(0.5)
-        assert "Верхняя оценка" in rows["BS_real"][1]
+        assert "запасом" in rows["Рабочий батч, расчётное состояние"][1]
 
     def test_no_sla_target_stated(self):
         rows = _api_sheet(_base())
