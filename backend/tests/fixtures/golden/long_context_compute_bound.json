@@ -24,7 +24,7 @@
     "calibration_coefficients": {
       "eta_prefill": 0.22,
       "eta_decode": 0.17,
-      "eta_mem": 0.36,
+      "eta_mem": 0.5,
       "saturation_coeff_C": 10.0,
       "t_overhead": 0.026
     },
@@ -78,7 +78,7 @@
     "servers_dec": 3,
     "servers_pd_total": 10,
     "pd_eta_pf_pool_used": 0.22,
-    "pd_eta_mem_pool_used": 0.36,
+    "pd_eta_mem_pool_used": 0.5,
     "pd_recommendation": null,
     "SL_pf_input_length": 6500.0,
     "SL_pf_eff_after_cache": 6500.0,

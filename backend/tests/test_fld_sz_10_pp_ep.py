@@ -60,7 +60,7 @@ def test_pp2_kv_over_all_gpus():
     assert out.total_gpu_per_instance == 2
     assert out.kv_free_per_instance_tp_gb == pytest.approx(77.9052, abs=1e-4)
     assert out.instance_total_mem_gb == 160.0
-    assert out.BS_real == pytest.approx(14.3071, abs=1e-3)
+    assert out.BS_real == pytest.approx(9.973, abs=1e-3)
     assert out.servers_final == 10
     assert out.sizing_status == "ok"
 

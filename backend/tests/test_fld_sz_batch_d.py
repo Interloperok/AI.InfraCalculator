@@ -43,7 +43,7 @@ class TestCalibrationProfiles:
             assert row["values"] == {
                 "eta_prefill": 0.167,
                 "eta_decode": 0.2,
-                "eta_mem": 0.36,
+                "eta_mem": 0.50,
                 "saturation_coeff_C": 6.0,
                 "t_overhead": 0.026,
             }

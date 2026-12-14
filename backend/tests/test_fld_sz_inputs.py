@@ -49,12 +49,10 @@ def test_missing_bw_marks_incomplete_data_instead_of_ok():
     s2 = dict(system_prompt_tokens_SP=300, dialog_turns=1, rps_per_session_R=0.05)
     full = _run(internal_users=3000, **s2)
     nobw = _run(internal_users=3000, bw_gpu_gbs=None, **s2)
-    # с BW: R = 0,05 выше R_max ≈ 0,0453 — вход противоречив, серверы по вычислениям не считаются
-    # (было: 174 сервера, input_inconsistent); без BW раньше — 15 серверов, «ok»
-    assert full.sizing_status == "input_inconsistent"
-    assert full.servers_by_compute is None and full.servers_final == full.servers_by_memory == 15
-    assert full.r_max == pytest.approx(0.0453, abs=1e-4)
-    assert full.state_calc is None and full.state_nom is None
+    # с BW частота сессии связывает батч при малом запасе; без BW — неполные данные, 15 серверов
+    assert full.sizing_status == "result_sensitive"
+    assert full.servers_by_memory == 15 and full.servers_final == 375
+    assert full.delta == pytest.approx(0.0032, abs=1e-4)
     assert nobw.servers_final == 15
     assert nobw.sizing_status == "incomplete_data"
     assert nobw.missing_inputs == ["bw_gpu_gbs"]
@@ -104,8 +102,8 @@ def test_moe_without_layout_uses_p_total_upper_bound():
     assert r.moe_upper_bound_used is True
     assert r.p_effective_used == pytest.approx(30.5)
     # th_decode — на вызов в расчётном состоянии (рабочий батч ≈ 15,5), P_eff = P_total
-    assert r.th_decode == pytest.approx(17.87, abs=0.01)
-    assert r.servers_by_compute == 10  # было 9 (итерация по числу серверов)
+    assert r.th_decode == pytest.approx(25.51, abs=0.01)
+    assert r.servers_by_compute == 7
     assert r.FPS_flops_per_token == pytest.approx(2 * 3.3e9)  # compute — по P_active
     assert any("верхняя оценка P_total" in w for w in r.input_warnings)
 

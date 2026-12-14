@@ -201,8 +201,8 @@ def test_servers_cap():
     "name, servers_08, servers_nvlink",
     [
         ("baseline_small", 2, 2),
-        ("high_load_enterprise", 38, 41),
-        ("long_context_compute_bound", 34, 49),
+        ("high_load_enterprise", 36, 36),
+        ("long_context_compute_bound", 13, 15),
     ],
 )
 def test_reference_server_counts(name, servers_08, servers_nvlink):
@@ -216,13 +216,13 @@ def test_reference_server_counts(name, servers_08, servers_nvlink):
 def test_unknown_interconnect_uses_defaults_and_is_incomplete():
     """fixture-gpu names no link. Unset η_TP and η_TP^bw are 1.0, not 0.5 and not the NVLink column.
 
-    With η_TP^bw set to 0.8 the server counts match the reference 2 / 38 / 34, and the
+    With η_TP^bw set to 0.8 the server counts match the reference 2 / 36 / 13, and the
     status is incomplete because η_TP itself was not set.
     """
     names = ("baseline_small", "high_load_enterprise", "long_context_compute_bound")
     at_08 = [_run(name, eta_tp=None, eta_tp_bw=0.8) for name in names]
     both = [_run(name, eta_tp=None) for name in names]
-    assert [r.servers_final for r in at_08] == [2, 38, 34]
+    assert [r.servers_final for r in at_08] == [2, 36, 13]
     assert all(
         r.eta_tp_used == pytest.approx(1.0)
         and r.eta_tp_bw_used == pytest.approx(0.8)
@@ -238,14 +238,14 @@ def test_unknown_interconnect_uses_defaults_and_is_incomplete():
 
 def test_high_load_reference_states():
     r = _run("high_load_enterprise", eta_tp_bw=0.8)
-    assert r.b_lim == pytest.approx(25.62, abs=0.01) and r.b_lim_constraint == "prefill"
-    assert r.servers_by_memory == 22 and r.servers_cap == 49
+    assert r.b_lim == pytest.approx(14.689, abs=0.01) and r.b_lim_constraint == "prefill"
+    assert r.servers_by_memory == 22 and r.servers_cap == 84
     c, n = r.state_calc, r.state_nom
     assert (c.bs_real, c.rho_pf, c.t_wait_pf, c.ttft, c.e2e_load, c.q) == pytest.approx(
-        (25.17, 0.835, 2.57, 3.68, 33.20, 0.830), abs=0.01
+        (14.6435, 0.8485, 2.7383, 3.7816, 19.6337, 0.4908), abs=0.01
     )
     assert (n.bs_real, n.rho_pf, n.t_wait_pf, n.ttft, n.e2e_load, n.q) == pytest.approx(
-        (15.63, 0.643, 0.88, 1.94, 24.66, 0.493), abs=0.01
+        (10.0879, 0.6788, 1.0331, 2.0705, 15.5856, 0.3117), abs=0.01
     )
     assert not c.is_upper_bound and r.session_load_q == c.q
     assert r.e2e_latency_analyt < r.e2e_latency_load  # e2e_load(0) < e2e_load(b*)
@@ -254,17 +254,14 @@ def test_high_load_reference_states():
 
 def test_long_context_is_bound_by_servers_cap():
     r = _run("long_context_compute_bound", eta_tp_bw=0.8)
-    assert r.b_lim_constraint == "session_rate" and r.b_lim == pytest.approx(9.61, abs=0.01)
-    assert r.delta == pytest.approx(0.214, abs=0.001) and r.status_flags == []
-    assert r.servers_cap == 34 == r.servers_by_compute
-    flux = math.ceil(35.02)  # поток по C_lim: 36 > Servers_cap
-    assert r.servers_by_compute < flux + 1
-    # при Servers_cap корень не ищется: верхние границы при ⌊b_lim⌋
+    assert r.b_lim_constraint == "session_rate" and r.b_lim == pytest.approx(26.41, abs=0.01)
+    assert r.delta == pytest.approx(0.429, abs=0.001) and r.status_flags == []
+    assert r.servers_cap == 13 == r.servers_by_compute == r.servers_final
     for st in (r.state_calc, r.state_nom):
-        assert st.is_upper_bound and st.bs_real == 9.0 and st.calls_in_work == 10.0
-        assert st.note and "не более 10" in st.note
-    assert r.state_calc.e2e_load == pytest.approx(30.35, abs=0.01)
-    assert r.state_calc.q == pytest.approx(0.986, abs=0.001)
+        assert st.is_upper_bound and st.bs_real == 26.0 and st.calls_in_work == 27.0
+        assert st.note and "не более 27" in st.note
+    assert r.state_calc.e2e_load == pytest.approx(30.57, abs=0.01)
+    assert r.state_calc.q == pytest.approx(0.993, abs=0.001)
 
 
 def test_pcie_column_changes_result():
@@ -272,20 +269,21 @@ def test_pcie_column_changes_result():
     pcie = _run("high_load_enterprise", interconnect="pcie4")
     assert nv.eta_tp_bw_used == pytest.approx(0.75)
     assert pcie.eta_tp_bw_used == pytest.approx(0.65)
-    assert pcie.servers_final == 48 and pcie.b_lim_constraint == "session_rate"
-    assert pcie.b_lim == pytest.approx(24.66, abs=0.01)
+    assert pcie.servers_final == nv.servers_final == 36
+    assert pcie.b_lim_constraint == "prefill"
+    assert pcie.b_lim == pytest.approx(21.79, abs=0.01)
+    assert pcie.b_lim > nv.b_lim
 
 
-def test_pcie_long_context_is_sensitive():
+def test_pcie_long_context_keeps_a_margin():
     r = _run("long_context_compute_bound", interconnect="pcie4")
-    assert r.servers_final == 169
-    assert r.sizing_status == "result_sensitive" and r.status_flags == ["result_sensitive"]
-    assert r.delta < 0.1 and r.servers_unconstrained is not None
-    assert r.servers_unconstrained < r.servers_final  # без ограничения по q — меньше
+    assert r.servers_final == 22
+    assert r.sizing_status == "ok" and r.status_flags == []
+    assert r.delta == pytest.approx(0.301, abs=0.001)
+    assert r.b_lim_constraint == "session_rate"
+    assert r.b_lim == pytest.approx(15.22, abs=0.01)
     assert r.eta_tp_bw_sensitivity is not None
     assert set(r.eta_tp_bw_sensitivity) == {"minus", "plus"}
-    # при η − 0,1 частота сессии может стать недостижимой с запасом (b_q по номинальной частоте),
-    # поэтому нижняя ветка не обязана быть монотонной; при η + 0,1 серверов меньше
     assert r.eta_tp_bw_sensitivity["plus"] < r.servers_final
 
 

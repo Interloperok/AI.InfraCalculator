@@ -73,7 +73,7 @@ def test_consistent_profile_q_below_one():
 
 
 # H100 SXM → η_TP 0.8. High rate is limited by the batch, not flagged inconsistent.
-@pytest.mark.parametrize("R, servers", [(0.002, 12), (0.004, 34)])
+@pytest.mark.parametrize("R, servers", [(0.002, 7), (0.004, 34)])
 def test_high_rate_is_served_by_limit_batch(R, servers):
     r = _run(rps_per_session_R=R)
     assert r.servers_final == servers == r.servers_by_compute
@@ -114,7 +114,7 @@ def test_defaults_request_scope():
 def test_sla_limits_batch_and_is_met():
     # e2e вызова ≤ 90 с: SLA ограничивает батч (δ = 0,71), расчёт укладывается в SLA
     r = _run()
-    assert r.batch_limits["sla"] == pytest.approx(4.4979, abs=1e-3)
+    assert r.batch_limits["sla"] == pytest.approx(6.0, abs=1e-3)
     assert r.sla_passed is True and r.e2e_latency_for_sla <= 90.0
 
 

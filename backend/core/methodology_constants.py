@@ -18,7 +18,7 @@ ETA_PF_DEFAULT = 0.167
 ETA_DEC_DEFAULT = 0.20
 
 # Memory bandwidth efficiency (§Е.5, decode mem-bound branch in §6.1)
-ETA_MEM_DEFAULT = 0.36
+ETA_MEM_DEFAULT = 0.50
 
 # Batch saturation coefficient (§А — Tensor Parallelism derivation)
 C_SAT_DEFAULT = 6.0
@@ -33,10 +33,10 @@ T_OVERHEAD_DEFAULT = 0.026
 # picked automatically from the model type (calibration_profile_for) unless
 # the request names one. Rule: own measurement → the row for the model class.
 #
-# Status: the structure is final, the numbers are not. Every row currently
-# holds the values the API has used so far (vLLM FP8 calibration run,
-# 180 TTFT + 180 TPOT points); the dense and MoE numbers are still to be
-# approved (candidate for dense: midpoints of Е.5 — 0.225 / 0.175 / 0.50,
+# Status: the structure is final. η_mem is 0.50 (the middle of the dense
+# range). The other coefficients in every row are still the values the API
+# has used so far (vLLM FP8 calibration run, 180 TTFT + 180 TPOT points)
+# and are not replaced by the rest of that dense midpoint (0.225 / 0.175,
 # C 8, T_overhead 0.030).
 CALIBRATION_VERSION = "2026-12"
 CALIBRATION_FIELDS: tuple[str, ...] = (
