@@ -226,7 +226,7 @@ class ReportGenerator:
                 "D": inp.layers_L,
                 "E": inp.hidden_size_H,
                 "F": inp.num_attention_heads,
-                "G": inp.num_kv_heads,
+                "G": inp.num_kv_heads or inp.num_attention_heads,
                 "H": head_dim,
                 "I": _architecture_label(inp),
                 "J": inp.max_context_window_TSmax,
@@ -287,7 +287,7 @@ class ReportGenerator:
         Формулы листов Sizing/Iterations считают §6.4 без подбора под SLA и проверяют
         SLA вызова. Итог для бюджета (AI-MET-04.02 п. 6.1.1) — значения этого листа.
         """
-        from services.sizing_service import run_sizing
+        from services.sizing_service import MISSING_INPUT_LABELS, run_sizing
 
         try:
             r = run_sizing(inp)
@@ -323,7 +323,19 @@ class ReportGenerator:
             ("Объект e2e-SLA", r.e2e_sla_scope, "call | request (§7.3)"),
             ("SLA выполнен", r.sla_passed, ""),
             ("q", r.session_load_q, "Самосогласованность нагрузки сессии, допустимо ≤ 1 (§6.4)"),
-            ("Статус результата", r.sizing_status, "ok | input_inconsistent | sla_unreachable"),
+            (
+                "Статус результата",
+                r.sizing_status,
+                "ok | incomplete_data (неполные данные, не для бюджета) | input_inconsistent | "
+                "sla_unreachable",
+            ),
+            (
+                "Неполные данные",
+                ", ".join(MISSING_INPUT_LABELS.get(m, m) for m in r.missing_inputs)
+                if r.missing_inputs
+                else "нет",
+                "Отсутствующие физические входы",
+            ),
             ("MRT, токены", r.mrt_effective, r.mrt_note),
             (None, None, None),
             ("Допущения расчёта", None, None),
@@ -366,6 +378,8 @@ class ReportGenerator:
                     + " (справка, на статус не влияет)",
                 )
             )
+        for note in r.input_warnings:
+            rows.append(("Допущение / предупреждение", None, note))
         for i, row in enumerate(rows, start=1):
             for j, v in enumerate(row, start=1):
                 if v is not None:
@@ -457,7 +471,7 @@ def _architecture_label(inp: SizingInput) -> str:
     )
     if (inp.kv_lora_rank or 0) > 0:
         attention = "MLA"
-    elif inp.num_kv_heads < inp.num_attention_heads:
+    elif (inp.num_kv_heads or inp.num_attention_heads) < inp.num_attention_heads:
         attention = "GQA"
     else:
         attention = "MHA"

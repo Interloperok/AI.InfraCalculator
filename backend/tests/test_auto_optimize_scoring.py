@@ -138,6 +138,7 @@ def test_auto_optimize_configs_carry_report_labels() -> None:
         params_billions=8,
         layers_L=36,
         hidden_size_H=4096,
+        num_kv_heads=8,
         internal_users=100,
         penetration_internal=0.5,
         concurrency_internal=0.1,

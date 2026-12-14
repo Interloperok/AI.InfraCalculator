@@ -17,6 +17,27 @@
     "total_gpu_per_instance": 2,
     "total_gpu_count": 16,
     "eta_tp_used": 0.5,
+    "parallelism_note": null,
+    "eta_tp_note": "η_TP = 0,5 (допущение: интерконнект не определён, взято как для PCIe; задайте interconnect или выберите GPU из каталога)",
+    "calibration_profile_used": "dense",
+    "calibration_source": "Е.5, ряд dense — значения не утверждены: временно взяты из калибровки vLLM FP8",
+    "calibration_coefficients": {
+      "eta_prefill": 0.2,
+      "eta_decode": 0.15,
+      "eta_mem": 0.36,
+      "saturation_coeff_C": 8.0,
+      "t_overhead": 0.026
+    },
+    "calibration_overrides": [
+      "eta_prefill",
+      "eta_decode",
+      "saturation_coeff_C"
+    ],
+    "methodology_default_fields": [
+      "J — сессий на пользователя = 1",
+      "R — запросов пользователя в секунду на сессию = 0,02",
+      "t_tools — время вне LLM на запрос, с = 0"
+    ],
     "pp_degree_used": 1,
     "ep_degree_used": 1,
     "kv_free_per_instance_tp_gb": 114.7856,
@@ -76,8 +97,37 @@
     "ttft_sla_pass": null,
     "e2e_latency_sla_pass": null,
     "sla_passed": null,
+    "e2e_sla_scope": "request",
+    "e2e_latency_request": 8.3986,
+    "parallel_branches_P": 1,
+    "session_load_q": 0.21,
+    "session_consistent": true,
+    "wait_mode": "sync",
+    "servers_before_sla_fit": 2,
+    "sla_fit_status": "not_required",
+    "sizing_status": "incomplete_data",
+    "missing_inputs": [
+      "bw_gpu_gbs"
+    ],
+    "sla_check_blocked": false,
+    "moe_upper_bound_used": false,
+    "emp_upper_check": {
+      "emp_model": 1.15,
+      "emp_kv": 1.2,
+      "gpus_per_instance": 1,
+      "total_gpu_per_instance": 2,
+      "servers_final": 2,
+      "gpu_per_instance_changed": false
+    },
+    "input_warnings": [],
     "sla_recommendations": null,
+    "mrt_effective": 0.0,
+    "mrt_source": "off",
+    "mrt_note": "MRT = 0 (рассуждения не заданы)",
+    "mrt_sensitivity": null,
+    "mrt_sensitivity_status": null,
     "servers_final": 2,
+    "peak_user_rpm": 600.0,
     "peak_rpm": 600.0,
     "peak_tpm_input": 1290000.0,
     "peak_tpm_output": 150000.0,
@@ -88,43 +138,7 @@
     "gpu_id": "fixture-gpu",
     "gpu_mem_gb": 80.0,
     "gpus_per_server": 8,
-    "cost_estimate_usd": null,
-    "parallel_branches_P": 1,
-    "e2e_latency_request": 8.3986,
-    "e2e_sla_scope": "request",
-    "session_consistent": true,
-    "sla_fit_status": "not_required",
-    "session_load_q": 0.21,
-    "servers_before_sla_fit": 2,
-    "sizing_status": "ok",
-    "wait_mode": "sync",
-    "mrt_effective": 0.0,
-    "mrt_source": "off",
-    "mrt_note": "MRT = 0 (рассуждения не заданы)",
-    "mrt_sensitivity": null,
-    "mrt_sensitivity_status": null,
-    "parallelism_note": null,
-    "eta_tp_note": "η_TP = 0,5 (допущение: интерконнект не определён, взято как для PCIe; задайте interconnect или выберите GPU из каталога)",
-    "calibration_profile_used": "dense",
-    "calibration_source": "Е.5, ряд dense — значения не утверждены: временно взяты из калибровки vLLM FP8",
-    "calibration_coefficients": {
-      "eta_prefill": 0.2,
-      "eta_decode": 0.15,
-      "eta_mem": 0.36,
-      "saturation_coeff_C": 8.0,
-      "t_overhead": 0.026
-    },
-    "calibration_overrides": [
-      "eta_prefill",
-      "eta_decode",
-      "saturation_coeff_C"
-    ],
-    "methodology_default_fields": [
-      "J — сессий на пользователя = 1",
-      "R — запросов пользователя в секунду на сессию = 0,02",
-      "t_tools — время вне LLM на запрос, с = 0"
-    ],
-    "peak_user_rpm": 600.0
+    "cost_estimate_usd": null
   },
   "input": {
     "answer_tokens_A": 250,

@@ -264,6 +264,50 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       )}
 
+      {/* ── Sizing status (FLD-SZ-09): non-ok statuses + input assumptions ── */}
+      {results.sizing_status && results.sizing_status !== "ok" && (
+        <div
+          data-testid="sizing-status-banner"
+          className={`rounded-lg px-3 py-2.5 border flex items-start gap-2 ${
+            results.sizing_status === "incomplete_data"
+              ? "bg-warning-soft border-warning/30 text-warning"
+              : "bg-danger-soft border-danger/30 text-danger"
+          }`}
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2.25} />
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold">{t(`results.status.${results.sizing_status}`)}</p>
+            <p className="opacity-90">
+              {interp(t(`results.status.${results.sizing_status}.detail`), {
+                fields: (results.missing_inputs || [])
+                  .map((code) => {
+                    const key = `results.missingInput.${code}`;
+                    const label = t(key);
+                    return label === key ? code : label;
+                  })
+                  .join(", "),
+              })}
+            </p>
+          </div>
+        </div>
+      )}
+      {results.input_warnings?.length > 0 && (
+        <div
+          data-testid="input-warnings"
+          className="rounded-lg px-3 py-2.5 border border-border bg-elevated text-sm text-fg"
+        >
+          <p className="font-semibold mb-1 flex items-center gap-1.5">
+            <Info className="h-3.5 w-3.5 text-muted" strokeWidth={2.25} />
+            {t("results.status.warnings")}
+          </p>
+          <ul className="list-disc pl-5 space-y-0.5 text-muted">
+            {results.input_warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* ── Cost estimate hero ─────────────────────────────────────── */}
       <div
         data-tour="cost-estimate"
@@ -694,6 +738,15 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
                     </div>
                   )}
                 </div>
+              )}
+              {results.sla_check_blocked && results.sla_passed == null && (
+                <span
+                  data-testid="sla-blocked-badge"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold bg-gray-100 text-gray-700 dark:bg-elevated dark:text-muted"
+                >
+                  <AlertTriangle className="h-4 w-4" strokeWidth={2.25} />
+                  {t("results.sla.blocked")}
+                </span>
               )}
               {results.sla_passed != null && (
                 <span

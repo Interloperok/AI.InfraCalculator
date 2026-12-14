@@ -108,6 +108,12 @@ T_HANDOFF_REMOTE = 0.02  # separate services, typically 0.01–0.03 s
 ETA_CACHE_DEFAULT = 0.0
 K_SPEC_DEFAULT = 1.0
 
+# Empirical memory corrections (§3.1, §3.2). Default 1.0 = «без поправки на
+# движок»; the sizing service additionally checks the upper bound of each range
+# and warns when the GPU count per instance changes there (FLD-SZ-14).
+EMP_MODEL_UPPER = 1.15
+EMP_KV_UPPER = 1.2
+
 # Per-forward memory overhead (§6.2) — Dense BF16 = 0; FP8 MoE up to ~9 GB
 O_FIXED_DEFAULT = 0.0
 

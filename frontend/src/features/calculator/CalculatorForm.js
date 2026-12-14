@@ -368,6 +368,7 @@ const PRESETS = [
       full_name: "NVIDIA A100 80GB PCIe",
       memory_gb: 80,
       tflops: 312,
+      memory_bandwidth_gbs: 1935,
       tdp_watts: "300 W",
       cores: 6912,
     },
@@ -401,6 +402,7 @@ const PRESETS = [
       tp_multiplier_Z: 4,
       saturation_coeff_C: 10.0,
       gpu_flops_Fcount: 312,
+      bw_gpu_gbs: 1935,
       eta_prefill: 0.2,
       eta_decode: 0.15,
       th_prefill_empir: null,
@@ -433,6 +435,7 @@ const PRESETS = [
       full_name: "NVIDIA A100 80GB PCIe",
       memory_gb: 80,
       tflops: 312,
+      memory_bandwidth_gbs: 1935,
       tdp_watts: "300 W",
       cores: 6912,
     },
@@ -467,6 +470,7 @@ const PRESETS = [
       tp_multiplier_Z: 1,
       saturation_coeff_C: 8.0,
       gpu_flops_Fcount: 312,
+      bw_gpu_gbs: 1935,
       eta_prefill: 0.2,
       eta_decode: 0.15,
       th_prefill_empir: null,
@@ -505,6 +509,7 @@ const PRESETS = [
       full_name: "NVIDIA H100 80GB PCIe",
       memory_gb: 80,
       tflops: 756,
+      memory_bandwidth_gbs: 2039,
       tdp_watts: "350 W",
       cores: 16896,
     },
@@ -539,6 +544,7 @@ const PRESETS = [
       tp_multiplier_Z: 2,
       saturation_coeff_C: 8.0,
       gpu_flops_Fcount: 756,
+      bw_gpu_gbs: 2039,
       eta_prefill: 0.2,
       eta_decode: 0.15,
       th_prefill_empir: null,
@@ -754,7 +760,9 @@ const INITIAL_FORM_DATA = {
   hidden_size_H: 4096,
 
   // KV-cache (Section 3.2)
-  num_kv_heads: 32,
+  // FLD-SZ-14: no silent default — filled from the model's config.json /
+  // curated catalog, otherwise the user must enter it (validated on submit).
+  num_kv_heads: null,
   num_attention_heads: 32,
   head_dim: null, // null → backend computes H/N_attn fallback; non-null → universal head_dim formula
   bytes_per_kv_state: 2,
@@ -773,6 +781,9 @@ const INITIAL_FORM_DATA = {
 
   // Compute (Section 6)
   gpu_flops_Fcount: null,
+  // BW_GPU is a physical input — filled from the GPU catalog on selection.
+  // Empty in manual mode: the backend marks the result incomplete.
+  bw_gpu_gbs: null,
   eta_prefill: DENSE_CALIBRATION.eta_prefill,
   eta_decode: DENSE_CALIBRATION.eta_decode,
   th_prefill_empir: null,
@@ -916,6 +927,7 @@ const CalculatorForm = ({
       gpu_mem_gb: gpu.memory_gb,
       gpus_per_server: gpu.recommended_gpus_per_server || 8,
       gpu_flops_Fcount: gpu.tflops ?? prev.gpu_flops_Fcount,
+      bw_gpu_gbs: gpu.memory_bandwidth_gbs ?? null,
     }));
   }, []);
 
@@ -1026,7 +1038,6 @@ const CalculatorForm = ({
     ) {
       delete payload.gpu_flops_Fcount;
     }
-    // FLD-SZ-04: reasoning fields are sent only when reasoning is on.
     if (!payload.reasoning_enabled) {
       payload.reasoning_enabled = false;
       delete payload.reasoning_limit_tokens;
@@ -1037,6 +1048,16 @@ const CalculatorForm = ({
       }
     }
     payload.reasoning_tokens_MRT = 0;
+    if (payload.bw_gpu_gbs === null || payload.bw_gpu_gbs === "" || payload.bw_gpu_gbs === 0) {
+      delete payload.bw_gpu_gbs;
+    }
+    if (
+      payload.num_kv_heads === null ||
+      payload.num_kv_heads === "" ||
+      payload.num_kv_heads === 0
+    ) {
+      delete payload.num_kv_heads;
+    }
     // head_dim=0 / null / "" → drop so backend uses the H/N_attn fallback
     if (payload.head_dim === null || payload.head_dim === "" || payload.head_dim === 0) {
       delete payload.head_dim;
@@ -1124,6 +1145,10 @@ const CalculatorForm = ({
       payload.reasoning_measured_tokens === undefined
     ) {
       setValidationError(t("form.validate.reasoningLimit"));
+      return;
+    }
+    if (!(payload.num_kv_heads >= 1) && !(payload.kv_lora_rank > 0)) {
+      setValidationError(t("form.validate.numKvHeads"));
       return;
     }
     onSubmit(payload);
@@ -1512,6 +1537,7 @@ const CalculatorForm = ({
   const AUTO_LOCKED_FIELDS = [
     "gpu_mem_gb",
     "gpu_flops_Fcount",
+    "bw_gpu_gbs",
     "gpus_per_server",
     "tp_multiplier_Z",
     "saturation_coeff_C",
@@ -2459,9 +2485,9 @@ const CalculatorForm = ({
             1,
             128,
             1,
-            formData.num_kv_heads,
+            formData.num_kv_heads || 0,
             "",
-            "Number of KV-cache heads. For GQA/MQA architectures this is less than attention heads (e.g. 8 for Llama-2 70B).",
+            t("form.numKvHeads.tooltip"),
           )}
           {renderSliderInput(
             "num_attention_heads",
@@ -2532,6 +2558,24 @@ const CalculatorForm = ({
             formData.gpu_flops_Fcount || 0,
             "TFLOPS",
             "Peak half-precision (FP16/BF16) TFLOPS of the selected GPU. Auto-filled from GPU catalog.",
+          )}
+          {renderSliderInput(
+            "bw_gpu_gbs",
+            t("form.bw.label"),
+            0,
+            10000,
+            10,
+            formData.bw_gpu_gbs || 0,
+            "GB/s",
+            t("form.bw.tooltip"),
+          )}
+          {!autoMode && !formData.bw_gpu_gbs && (
+            <div
+              className="text-xs mb-4 p-2 rounded bg-warning-soft text-warning"
+              data-testid="bw-missing-hint"
+            >
+              {t("form.bw.missing")}
+            </div>
           )}
           {renderSliderInput(
             "eta_prefill",

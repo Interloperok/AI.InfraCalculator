@@ -183,7 +183,6 @@ describe("ResultsDisplay", () => {
     );
     expect(screen.getByTestId("sla-not-set")).toHaveTextContent("SLA not set, not checked");
     expect(screen.queryByTitle("SLA notifications")).not.toBeInTheDocument();
-    // computed values are still shown
     expect(screen.getAllByText(/0\.92/).length).toBeGreaterThan(0);
   });
 
@@ -215,5 +214,40 @@ describe("ResultsDisplay", () => {
     expect(block).toHaveTextContent("set explicitly: eta_prefill");
     expect(screen.getByTestId("default-fields")).toHaveTextContent("SP — системный промпт");
     expect(screen.getByText("Peak LLM RPM")).toBeInTheDocument();
+  });
+
+  it("flags incomplete data and blocks the SLA verdict", () => {
+    const results = {
+      ...baseResults,
+      sizing_status: "incomplete_data",
+      missing_inputs: ["bw_gpu_gbs"],
+      sla_passed: null,
+      sla_check_blocked: true,
+      input_warnings: ["MoE: P_total used as upper bound"],
+    };
+    render(<ResultsDisplay results={results} loading={false} error={null} inputData={null} />);
+
+    expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent(
+      "Incomplete data, not for budget",
+    );
+    expect(screen.getByTestId("sizing-status-banner")).toHaveTextContent(
+      "GPU memory bandwidth (BW_GPU)",
+    );
+    expect(screen.getByTestId("sizing-status-banner")).not.toHaveTextContent("bw_gpu_gbs");
+    expect(screen.getByTestId("sla-blocked-badge")).toHaveTextContent("SLA not checked");
+    expect(screen.getByTestId("input-warnings")).toHaveTextContent("P_total used as upper bound");
+  });
+
+  it("shows no status banner for ok results", () => {
+    render(
+      <ResultsDisplay
+        results={{ ...baseResults, sizing_status: "ok" }}
+        loading={false}
+        error={null}
+        inputData={null}
+      />,
+    );
+    expect(screen.queryByTestId("sizing-status-banner")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sla-blocked-badge")).not.toBeInTheDocument();
   });
 });

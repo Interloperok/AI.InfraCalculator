@@ -25,6 +25,11 @@ AGENT = {
     "max_context_window_TSmax": 262144,
     "k_experts": 8,
     "n_experts": 128,
+    # FLD-SZ-09: без устройства MoE калькулятор берёт P_total как верхнюю оценку
+    # чтения весов. Профиль задан детально, как форма выводит из config.json:
+    # P_moe = 128 · 94 · 3 · 4096 · 1536 = 227,1 B, P_dense = 235 − 227,1.
+    "params_moe": 227.1,
+    "params_dense": 7.9,
     "bytes_per_param": 1,
     "quantization": "FP8",
     "bytes_per_kv_state": 2,
@@ -50,7 +55,7 @@ AGENT = {
     "c_rag_dynamic": 6000,
     "a_tool": 150,
     "eta_cache": 0.5,
-    "rps_per_session_R": 0.0006,
+    "rps_per_session_R": 0.0003,  # FLD-SZ-09: было 0.0006 (q > 1 при P_eff(BS))
     "e2e_latency_sla": 90.0,
 }
 
@@ -65,11 +70,11 @@ def _run(**kw):
 def test_consistent_profile_q_below_one():
     r = _run()
     assert r.servers_final == 5 and r.session_consistent is True
-    assert r.session_load_q == pytest.approx(0.0006 * 6 * 1.25 * r.e2e_latency_load, rel=1e-3)
+    assert r.session_load_q == pytest.approx(0.0003 * 6 * 1.25 * r.e2e_latency_load, rel=1e-3)
 
 
-# H100 SXM, TP group > 1 GPU → η_TP 0.8 by default (FLD-SZ-11); with 1.0: 21 / 66.
-@pytest.mark.parametrize("R, servers", [(0.002, 22), (0.004, 68)])
+# H100 SXM → η_TP 0.8; bandwidth is set, so the memory branch is included.
+@pytest.mark.parametrize("R, servers", [(0.002, 28), (0.004, 68)])
 def test_inconsistent_input_flagged(R, servers):
     r = _run(rps_per_session_R=R)
     assert r.iteration_status == "converged" and r.servers_final == servers
@@ -85,7 +90,7 @@ def test_request_scope_latency():
 def test_sla_fit_servers_call_scope():
     r = _run(sla_fit_servers=True)
     assert r.sla_fit_status == "fitted" and r.servers_before_sla_fit == 5
-    assert r.servers_final == 17 and r.BS_real == 2 and r.sla_passed is True
+    assert r.servers_final == 34 and r.BS_real == 1 and r.sla_passed is True
 
 
 def test_sla_fit_unreachable_request_scope():

@@ -193,6 +193,9 @@ def auto_optimize(inp: AutoOptimizeInput) -> AutoOptimizeResponse:
                             saturation_coeff_C=inp.saturation_coeff_C,
                             # Compute
                             gpu_flops_Fcount=gpu["tflops"],
+                            # FLD-SZ-09: BW_GPU from the catalog row; missing
+                            # bandwidth marks the candidate incomplete_data.
+                            bw_gpu_gbs=gpu.get("memory_bandwidth_gbs"),
                             eta_prefill=inp.eta_prefill,
                             eta_decode=inp.eta_decode,
                             th_prefill_empir=None,

@@ -708,6 +708,26 @@ const en = {
   "results.assumptions.defaults": "Fields left at default (methodology assumptions)",
   "results.assumptions.noDefaults": "none — all workload fields are set",
   "results.representativeClass": "Representative class for the mixed stream",
+  "form.validate.numKvHeads":
+    "Enter the number of KV heads (N_kv) in the KV-Cache section: num_key_value_heads from the model config.json (for MHA — num_attention_heads). There is no default.",
+  "form.numKvHeads.tooltip":
+    "Number of KV-cache heads (N_kv, config.json: num_key_value_heads). For GQA/MQA it is less than attention heads (e.g. 8 for Llama-2 70B). Filled when a model is selected; there is no default — N_kv scales the KV cache linearly.",
+  "form.bw.label": "Memory Bandwidth (BW_GPU)",
+  "form.bw.tooltip":
+    "Memory bandwidth of one GPU, GB/s (GPU datasheet or table E.7). Required: without it the memory-bound decode and prefill branches are skipped and the result is marked “incomplete data, not for budget”. Filled when a GPU is selected from the catalog.",
+  "form.bw.missing":
+    "BW_GPU is not set: the result will be marked “incomplete data, not for budget”. Select a GPU from the catalog or enter the datasheet value.",
+  "results.status.incomplete_data": "Incomplete data, not for budget",
+  "results.status.incomplete_data.detail":
+    "Missing {fields}: memory-bound decode and prefill were not calculated, the estimate is preliminary and optimistic. Select a GPU from the catalog or enter the datasheet value.",
+  "results.missingInput.bw_gpu_gbs": "GPU memory bandwidth (BW_GPU)",
+  "results.status.input_inconsistent": "Inconsistent input (q > 1)",
+  "results.status.input_inconsistent.detail":
+    "A session cannot serve its own requests: check R, K_calls and latency.",
+  "results.status.sla_unreachable": "SLA unreachable",
+  "results.status.sla_unreachable.detail": "Adding servers did not meet the SLA target.",
+  "results.status.warnings": "Assumptions and warnings",
+  "results.sla.blocked": "SLA not checked: incomplete data",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Error",

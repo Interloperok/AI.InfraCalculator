@@ -31,6 +31,11 @@ class GPUInfo(BaseModel):
         None,
         description="Пиковая производительность Half Precision / Tensor Core (TFLOPS) для LLM-инференса",
     )
+    memory_bandwidth_gbs: Optional[float] = Field(
+        None,
+        description="Пропускная способность памяти GPU (BW_GPU, GB/s) — обязательный вход "
+        "memory-bound веток §6.1; форма подставляет её при выборе GPU.",
+    )
     price_usd: Optional[float] = Field(None, description="Цена в USD (MSRP)")
 
     model_config = ConfigDict(

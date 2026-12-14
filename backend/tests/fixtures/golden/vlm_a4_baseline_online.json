@@ -2,6 +2,7 @@
   "kind": "valid",
   "endpoint": "size-vlm",
   "input": {
+    "num_kv_heads": 32,
     "lambda_online": 1.0,
     "c_peak": 4,
     "sla_page": 5.0,
@@ -50,6 +51,7 @@
     "factor_per_class": null,
     "demand_pool_tokens_per_sec": null,
     "representative_class_name": null,
+    "representative_class_note": null,
     "th_pool_eff_tokens_per_sec_per_gpu": null,
     "n_gpu_multiclass": null,
     "n_servers_multiclass": null,
@@ -66,7 +68,6 @@
     "max_parallel_requests": 4,
     "gpu_id": null,
     "gpu_mem_gb": 80.0,
-    "gpus_per_server": 8,
-    "representative_class_note": null
+    "gpus_per_server": 8
   }
 }
