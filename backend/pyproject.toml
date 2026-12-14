@@ -22,14 +22,14 @@ dependencies = [
   "requests==2.34.2",
   # Floor past CVE-2026-97687, CVE-2026-97688, and CVE-2026-97689 (urllib3 2.7.0).
   "urllib3>=2.8.0",
-  "uvicorn==0.54.0",
+  "uvicorn==0.55.0",
 ]
 
 [dependency-groups]
 dev = [
-  "coverage==7.17.4",
-  "httpx==0.28.1",
-  "hypothesis==6.170.17",
+  "coverage==7.18.0",
+  "httpx==0.29.0",
+  "hypothesis==6.170.24",
   "mypy==2.4.1",
   # Transitive via pytest; pinned >=2.20.0 to avoid CVE-2026-4539.
   "pygments>=2.20.0",
@@ -37,7 +37,7 @@ dev = [
   "pytest==9.2.0",
   "pytest-cov==7.1.0",
   "ruff==0.17.6",
-  "ty==0.0.108",
+  "ty==0.0.114",
   "types-requests==2.33.0.20261030",
 ]
 
