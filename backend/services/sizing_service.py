@@ -38,6 +38,11 @@ from core.sizing_math import (
 from core.workload import calc_d_attn, normalize_context
 from errors import ValidationAppError
 from models import SizingInput, SizingOutput
+from services.sizing_assumptions import (
+    describe_calibration,
+    methodology_default_fields,
+    resolve_eta_tp,
+)
 from services.gpu_catalog_service import (
     lookup_gpu_bandwidth_gbs,
     lookup_gpu_price_usd,
@@ -136,6 +141,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     )
     # Прил. В.4.3: параллельные ветви одного запроса учитываются как сессии
     # (память и batch); K_calls остаётся числом последовательных вызовов.
+    Ssim_users = Ssim  # user sessions, before P_par (FLD-SZ-20: user RPM)
     Ssim = Ssim * inp.parallel_branches_P
 
     # ── Section 2.2: T — total request+response length in tokens ──
@@ -274,7 +280,6 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     Z = inp.tp_multiplier_Z
     pp_deg = int(inp.pp_degree or 1)
     ep_deg = int(inp.ep_degree or 1)
-    eta_tp_used = float(inp.eta_tp if inp.eta_tp is not None else 1.0)
     GPUcount_z = Z * GPUcount_model  # TP-группа одной стадии
     if ep_deg > GPUcount_z:
         raise ValidationAppError(
@@ -293,7 +298,12 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
 
     Kbatch = calc_Kbatch(S_TP_z, S_TP_base, inp.saturation_coeff_C)
 
-    # ── Section 5.1: instances per server with TP·PP GPUs each ──
+    # η_TP scales the TP group's compute. One GPU in the group → 1.
+    # Unset value: NVLink 0.8, PCIe 0.5, unknown or inter-node → 0.5.
+    # EP does not add GPUs, so instances per server follow TP·PP only.
+    eta_tp_used, eta_tp_note = resolve_eta_tp(inp, GPUcount_z)
+    if eta_tp_used < 1.0 and (inp.th_prefill_empir or inp.th_decode_empir):
+        eta_tp_note += "; к замеренной скорости (Th_empir) не применяется"
     NcountTP = calc_instances_per_server_tp(inp.gpus_per_server, GPUcount_model, Z * pp_deg)
     parallelism_notes = []
     if pp_deg > 1:
@@ -377,7 +387,8 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
 
     # ── §Г (P11): Apply η_TP to nominal compute throughput branches ──
     # Communication overhead reduces effective throughput at TP > 1.
-    # Default eta_tp_used=1.0 → no scaling. Scales the per-instance
+    # η_TP = 1 with one GPU per instance (FLD-SZ-11). Measured Th_empir
+    # replaces the analytical branch, so η_TP never touches it. Scales the per-instance
     # compute branch for decode (th_dec_analyt). Prefill compute branch
     # (th_pf_compute_branch) is scaled later, after engine_mode resolves
     # the compute formula in §6.1 H-8/H-9.
@@ -784,8 +795,12 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     # See models.SizingOutput field docstrings for formula details.
     # Methodology §9: every LLM call (K_calls per user request) carries the
     # input SL_pf (conservative per-call peak) and generates T_dec tokens.
-    user_request_rate_per_min = Ssim * inp.rps_per_session_R * inp.sla_reserve_KSLA * 60.0
-    peak_rpm_val = user_request_rate_per_min * k_calls
+    # FLD-SZ-20: user requests vs LLM calls. Ssim already includes P_par, so
+    # Ssim·R·K_SLA·60 is the rate of parallel branches (first-wave LLM calls),
+    # not of user requests; the user rate is taken before P_par.
+    peak_user_rpm_val = Ssim_users * inp.rps_per_session_R * inp.sla_reserve_KSLA * 60.0
+    branch_rate_per_min = Ssim * inp.rps_per_session_R * inp.sla_reserve_KSLA * 60.0
+    peak_rpm_val = branch_rate_per_min * k_calls
     peak_tpm_input_val = peak_rpm_val * SL_pf
     peak_tpm_output_val = peak_rpm_val * Tdec
     peak_tpm_val = peak_tpm_input_val + peak_tpm_output_val
@@ -793,6 +808,8 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     sustained_rpm_val = peak_rpm_val / k_sla
     sustained_tpm_val = peak_tpm_val / k_sla
     max_parallel_requests_val = math.ceil(Ssim * k_sla)
+
+    calibration_profile, calibration_source, calibration_overrides = describe_calibration(inp)
 
     return SizingOutput(
         # Section 2
@@ -816,6 +833,18 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         parallelism_note=parallelism_note,
         total_gpu_count=servers_final * inp.gpus_per_server,
         eta_tp_used=eta_tp_used,
+        eta_tp_note=eta_tp_note,
+        calibration_profile_used=calibration_profile,
+        calibration_source=calibration_source,
+        calibration_coefficients={
+            "eta_prefill": inp.eta_prefill,
+            "eta_decode": inp.eta_decode,
+            "eta_mem": inp.eta_mem,
+            "saturation_coeff_C": inp.saturation_coeff_C,
+            "t_overhead": inp.t_overhead,
+        },
+        calibration_overrides=calibration_overrides,
+        methodology_default_fields=methodology_default_fields(inp),
         pp_degree_used=pp_deg,
         ep_degree_used=ep_deg,
         kv_free_per_instance_tp_gb=round(kv_free_z, 4),
@@ -904,6 +933,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         # Section 8
         servers_final=servers_final,
         # Section 9: Gateway quotas
+        peak_user_rpm=round(peak_user_rpm_val, 2),
         peak_rpm=round(peak_rpm_val, 2),
         peak_tpm_input=round(peak_tpm_input_val, 2),
         peak_tpm_output=round(peak_tpm_output_val, 2),

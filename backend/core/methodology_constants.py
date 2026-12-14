@@ -26,6 +26,84 @@ C_SAT_DEFAULT = 6.0
 # TTFT per-request overhead (§7.1) — tokenization + proxy + admission
 T_OVERHEAD_DEFAULT = 0.026
 
+# ── Calibration profiles (FLD-SZ-03) ──
+# One table of default coefficients per model class, shared by the API, the
+# MCP schema and the web form (frontend/src/data/methodologyDefaults.json is
+# generated from it by scripts/export_methodology_constants.py). The row is
+# picked automatically from the model type (calibration_profile_for) unless
+# the request names one. Rule: own measurement → the row for the model class.
+#
+# Status: the structure is final, the numbers are not. Every row currently
+# holds the values the API has used so far (vLLM FP8 calibration run,
+# 180 TTFT + 180 TPOT points); the dense and MoE numbers are still to be
+# approved (candidate for dense: midpoints of Е.5 — 0.225 / 0.175 / 0.50,
+# C 8, T_overhead 0.030).
+CALIBRATION_VERSION = "2026-12"
+CALIBRATION_FIELDS: tuple[str, ...] = (
+    "eta_prefill",
+    "eta_decode",
+    "eta_mem",
+    "saturation_coeff_C",
+    "t_overhead",
+)
+_CURRENT_VALUES = {
+    "eta_prefill": ETA_PF_DEFAULT,
+    "eta_decode": ETA_DEC_DEFAULT,
+    "eta_mem": ETA_MEM_DEFAULT,
+    "saturation_coeff_C": C_SAT_DEFAULT,
+    "t_overhead": T_OVERHEAD_DEFAULT,
+}
+_PENDING = "значения не утверждены: временно взяты из калибровки vLLM FP8"
+CALIBRATION_PROFILES: dict[str, dict] = {
+    "dense": {
+        "label": "Dense",
+        "values": dict(_CURRENT_VALUES),
+        "source": f"Е.5, ряд dense — {_PENDING}",
+    },
+    "moe": {
+        "label": "MoE",
+        "values": dict(_CURRENT_VALUES),
+        "source": f"Е.5, ряд MoE — {_PENDING}",
+    },
+    "fp8": {
+        "label": "FP8",
+        "values": dict(_CURRENT_VALUES),
+        "source": "Е.5, ряд FP8 — калибровка vLLM FP8 (180 точек TTFT + 180 точек TPOT)",
+    },
+}
+
+
+def calibration_profile_for(data: dict) -> str:
+    """Pick the calibration row for a request (FLD-SZ-03).
+
+    FP8/INT8 weights (1 byte per parameter) → ``fp8``; otherwise a MoE model
+    (experts configured or P_active < P_total) → ``moe``; otherwise ``dense``.
+    """
+    try:
+        bytes_per_param = float(data.get("bytes_per_param") or 2.0)
+    except TypeError, ValueError:
+        bytes_per_param = 2.0
+    if bytes_per_param == 1.0:
+        return "fp8"
+    n_experts = data.get("n_experts") or 0
+    params_moe = data.get("params_moe") or 0
+    try:
+        total = float(data.get("params_billions") or 0)
+        active = float(data.get("params_active") or 0)
+        if float(n_experts) > 1 or float(params_moe) > 0 or 0 < active < total:
+            return "moe"
+    except TypeError, ValueError:
+        pass
+    return "dense"
+
+
+# VLM / OCR defaults (Прил. И, FLD-SZ-17) — midpoints of the ranges, an
+# assumption until calibrated (И.7). k_spec^VLM stays as is by decision.
+T_OVH_VLM_DEFAULT = 0.12  # T_ovh^VLM, 0.05–0.20 s
+ETA_OCR_DEFAULT = 0.78  # η_OCR, 0.70–0.85
+T_HANDOFF_IN_PROCESS = 0.0  # OCR and the LLM in one process
+T_HANDOFF_REMOTE = 0.02  # separate services, typically 0.01–0.03 s
+
 # Throughput modifiers (§3.1 H-5)
 ETA_CACHE_DEFAULT = 0.0
 K_SPEC_DEFAULT = 1.0

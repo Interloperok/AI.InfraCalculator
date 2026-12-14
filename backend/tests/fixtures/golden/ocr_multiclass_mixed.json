@@ -67,8 +67,8 @@
     "sl_pf_llm": 1857.1429,
     "sl_pf_llm_eff": 1857.1429,
     "sl_dec_llm": 1000,
-    "t_llm_target": 4.875,
-    "t_handoff_used": 0.0,
+    "t_llm_target": 4.855,
+    "t_handoff_used": 0.02,
     "model_mem_gb": 18.0385,
     "kv_per_session_gb": 1.395,
     "gpus_per_instance": 1,
@@ -150,6 +150,7 @@
     "max_parallel_requests": 4,
     "gpu_id": null,
     "gpu_mem_gb": 80.0,
-    "gpus_per_server": 8
+    "gpus_per_server": 8,
+    "representative_class_note": "Класс-образец для Th_pool^eff: «tech_doc» — наибольший SL_pf (осторожное допущение без замера смешанного потока, Прил. И.8)"
   }
 }

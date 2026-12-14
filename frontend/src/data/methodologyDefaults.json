@@ -1,0 +1,45 @@
+{
+  "version": "2026-12",
+  "fields": [
+    "eta_prefill",
+    "eta_decode",
+    "eta_mem",
+    "saturation_coeff_C",
+    "t_overhead"
+  ],
+  "profiles": {
+    "dense": {
+      "label": "Dense",
+      "values": {
+        "eta_prefill": 0.167,
+        "eta_decode": 0.2,
+        "eta_mem": 0.36,
+        "saturation_coeff_C": 6.0,
+        "t_overhead": 0.026
+      },
+      "source": "Е.5, ряд dense — значения не утверждены: временно взяты из калибровки vLLM FP8"
+    },
+    "moe": {
+      "label": "MoE",
+      "values": {
+        "eta_prefill": 0.167,
+        "eta_decode": 0.2,
+        "eta_mem": 0.36,
+        "saturation_coeff_C": 6.0,
+        "t_overhead": 0.026
+      },
+      "source": "Е.5, ряд MoE — значения не утверждены: временно взяты из калибровки vLLM FP8"
+    },
+    "fp8": {
+      "label": "FP8",
+      "values": {
+        "eta_prefill": 0.167,
+        "eta_decode": 0.2,
+        "eta_mem": 0.36,
+        "saturation_coeff_C": 6.0,
+        "t_overhead": 0.026
+      },
+      "source": "Е.5, ряд FP8 — калибровка vLLM FP8 (180 точек TTFT + 180 точек TPOT)"
+    }
+  }
+}

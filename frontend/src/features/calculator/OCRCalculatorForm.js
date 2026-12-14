@@ -91,10 +91,12 @@ const DEFAULTS = {
   sla_page: 5.0,
   pipeline: "ocr_gpu",
   r_ocr_gpu: 8.0,
-  eta_ocr: 0.85,
+  // FLD-SZ-17: range midpoints, assumptions until measured (Прил. И).
+  eta_ocr: 0.78,
   r_ocr_core: 0.5,
   n_ocr_cores: 8,
-  t_handoff: 0.0,
+  // 0.02 s between separate services; set 0 when OCR and the LLM share a process.
+  t_handoff: 0.02,
   chars_page: 3000,
   c_token: 3.5,
   n_prompt_sys: 1000,

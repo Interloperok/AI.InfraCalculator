@@ -5,14 +5,21 @@ from typing import Literal, Any, Dict, List, Optional, Union
 
 from core.methodology_constants import (
     C_SAT_DEFAULT,
+    CALIBRATION_FIELDS,
+    CALIBRATION_PROFILES,
     ETA_CACHE_DEFAULT,
     ETA_DEC_DEFAULT,
+    ETA_OCR_DEFAULT,
     ETA_MEM_DEFAULT,
     ETA_PF_DEFAULT,
     K_SPEC_DEFAULT,
     O_FIXED_DEFAULT,
     QUANTIZATION_LABELS,
+    T_HANDOFF_IN_PROCESS,
+    T_HANDOFF_REMOTE,
     T_OVERHEAD_DEFAULT,
+    T_OVH_VLM_DEFAULT,
+    calibration_profile_for,
 )
 from pydantic import BaseModel, ConfigDict, Field, confloat, conint, model_validator
 
@@ -42,28 +49,49 @@ class SizingInput(BaseModel):
         ..., description="Количество внутренних пользователей (Nusers)"
     )
     penetration_internal: confloat(ge=0.0, le=1.0) = Field(
-        ..., description="Коэф. проникновения внутр. (Kpen)"
+        ...,
+        description="Коэф. проникновения внутр. (K_pen): доля пользователей сегмента, "
+        "которые пользуются продуктом (по плану внедрения или эмпирике).",
     )
     concurrency_internal: confloat(ge=0.0, le=1.0) = Field(
-        ..., description="Коэф. одновременности внутр. (Ksim)"
+        ...,
+        description="Коэф. одновременности внутр. (K_sim): доля пользователей, активных в "
+        "пиковый период (ведут диалог). Как часто они отправляют запросы, задаётся R — "
+        "не закладывайте это в K_sim (иначе одновременность учтётся дважды). "
+        "Пример: 3 000 × 0,4 × 0,1 × J 2 = 240 сессий; при R = 1/30 с⁻¹ → 8 запросов/с.",
     )
-    external_users: conint(ge=0) = Field(default=0, description="Количество внешних пользователей")
+    external_users: conint(ge=0) = Field(
+        default=0,
+        description="Количество внешних пользователей. Используют общий профиль запросов "
+        "и SLA; если профиль другой — отдельный расчёт, серверы складываются.",
+    )
     penetration_external: confloat(ge=0.0, le=1.0) = Field(
-        default=0.0, description="Коэф. проникновения внешн."
+        default=0.0, description="Коэф. проникновения внешн. (K_pen, как для внутренних)"
     )
     concurrency_external: confloat(ge=0.0, le=1.0) = Field(
-        default=0.0, description="Коэф. одновременности внешн."
+        default=0.0, description="Коэф. одновременности внешн. (K_sim, как для внутренних)"
     )
     sessions_per_user_J: confloat(gt=0) = Field(
-        default=1, description="Кол-во одновременных сессий на пользователя (J)"
+        default=1,
+        description="J — сколько диалогов одновременно ведёт один активный пользователь. "
+        "Определить: из сценария использования; уточнить: журнал шлюза (сессий на "
+        "пользователя в пик)." + " Значение по умолчанию — допущение методики, не данные решения.",
     )
 
     # ── Section 2.2: Tokens ──
     system_prompt_tokens_SP: confloat(ge=0) = Field(
-        default=1000, description="Токены системного промпта (SP)"
+        default=1000,
+        description="Токены системного промпта (SP). Определить: токенизатором целевой "
+        "модели по тексту промпта; уточнить: журнал шлюза или inference-сервера "
+        "(prompt_tokens первого вызова)."
+        + " Значение по умолчанию — допущение методики, не данные решения.",
     )
     user_prompt_tokens_Prp: confloat(ge=0) = Field(
-        default=200, description="Токены запроса пользователя (Prp)"
+        default=200,
+        description="Токены запроса пользователя (Prp). В среднем 500 символов ≈ 200 токенов, "
+        "точнее — токенизатором целевой модели по образцам запросов; уточнить: журнал "
+        "шлюза (prompt_tokens минус SP и история)."
+        + " Значение по умолчанию — допущение методики, не данные решения.",
     )
     reasoning_tokens_MRT: confloat(ge=0) = Field(
         default=0,
@@ -91,9 +119,18 @@ class SizingInput(BaseModel):
             "(Avg Output Tokens − A). Если задано, берётся вместо 50 % лимита"
         ),
     )
-    answer_tokens_A: confloat(ge=0) = Field(default=400, description="Токены ответа модели (A)")
+    answer_tokens_A: confloat(ge=0) = Field(
+        default=400,
+        description="Токены ответа модели (A). В среднем 900 символов ≈ 400 токенов, "
+        "точнее — токенизатором целевой модели по формату и образцам ответа; уточнить: "
+        "completion_tokens в журнале шлюза."
+        + " Значение по умолчанию — допущение методики, не данные решения.",
+    )
     dialog_turns: conint(gt=0) = Field(
-        default=5, description="Кол-во сообщений в диалоге для оценки длины сессии"
+        default=5,
+        description="N_prp — сообщений пользователя в диалоге (длина сессии). Определить: "
+        "из сценария; уточнить: трассировка диалогов (сообщений на сессию)."
+        + " Значение по умолчанию — допущение методики, не данные решения.",
     )
 
     # ── Section 2.2 (P8): Agentic / RAG / tool-use overhead (Appendix В) ──
@@ -266,18 +303,20 @@ class SizingInput(BaseModel):
         "1 = без EP.",
     )
     eta_tp: Optional[confloat(gt=0.0, le=1.0)] = Field(
-        default=1.0,
-        description="Tensor Parallelism efficiency (η_TP, Appendix Г). "
-        "Множитель на эффективный compute throughput из-за communication overhead. "
-        "Типичные значения: NVLink 0.7-0.9, PCIe 0.4-0.6, "
-        "InfiniBand 0.3-0.5. 1.0 = идеальная эффективность (по умолчанию).",
+        default=None,
+        description="Эффективность Tensor Parallelism (η_TP, Прил. Б.1): множитель "
+        "вычислительной пропускной способности, F_count = F_GPU · GPU_экз · η_TP. "
+        "Применяется только при числе GPU на экземпляр > 1 и не применяется к "
+        "замеренному throughput. Не задан — допущение по интерконнекту, середина "
+        "диапазона Б.1: NVLink 0.8, PCIe 0.5 (по полю interconnect или по типу GPU "
+        "SXM/PCIe; если интерконнект не определён — 0.5). Источник — в eta_tp_note.",
     )
     interconnect: Optional[str] = Field(
         default=None,
-        description="GPU interconnect (informational, Appendix Г.7). "
-        "Значения: 'nvlink', 'nvlink_sxm', 'pcie4', 'pcie5', 'infiniband', "
-        "'roce'. Используется только для документирования конфигурации; "
-        "для влияния на расчёт задайте eta_tp напрямую.",
+        description="Интерконнект GPU внутри экземпляра: 'nvlink', 'nvlink_sxm', "
+        "'pcie4', 'pcie5', 'infiniband', 'roce'. Задаёт η_TP по умолчанию: NVLink 0.8, "
+        "PCIe 0.5; для межузловых (infiniband, roce) значения в методике нет — 0.5 как "
+        "для PCIe. Не задан — определяется по типу GPU (SXM/PCIe).",
     )
 
     # ── Section Ж (P10): PD-disaggregation (split prefill/decode pools) ──
@@ -370,10 +409,22 @@ class SizingInput(BaseModel):
 
     # ── Section 6.4: SLA ──
     rps_per_session_R: confloat(gt=0) = Field(
-        default=0.02, description="Запросов/сек на сессию (R, чат ≈ 0.017-0.033)"
+        default=0.02,
+        description="R — запросов пользователя в секунду на одну сессию, без учёта K_calls: "
+        "калькулятор умножит на K_calls сам. Чат ≈ 0.017–0.033. Определить: из сценария "
+        "(как часто пользователь отправляет сообщение); уточнить: журнал шлюза."
+        + " Значение по умолчанию — допущение методики, не данные решения.",
     )
     sla_reserve_KSLA: confloat(gt=0) = Field(
-        default=1.25, description="Коэф. запаса для SLA (KSLA, 1.25-2.0)"
+        default=1.25,
+        description="K_SLA — единственный общий запас (§6.4), применяется один раз. "
+        "По умолчанию 1.25; больше — с обоснованием в sla_reserve_justification "
+        "(резкие пики, пилот без данных и т. п.). Отдельные множители поверх K_SLA "
+        "(вариативность K_calls, swap) не добавляйте.",
+    )
+    sla_reserve_justification: Optional[str] = Field(
+        default=None,
+        description="Обоснование K_SLA, если он больше 1.25. Попадает в отчёт.",
     )
 
     # ── Section 7: SLA validation (TTFT & e2eLatency targets) ──
@@ -399,7 +450,9 @@ class SizingInput(BaseModel):
     t_tools_request: confloat(ge=0) = Field(
         default=0.0,
         description="Время вне LLM на пользовательский запрос (сек): работа инструментов, оркестратор, сеть (§7.3). "
-        "Входит в e2eLatency_request; число GPU-серверов на него не влияет.",
+        "Входит в e2eLatency_request; число GPU-серверов на него не влияет. "
+        "Определить: из архитектуры (вызовы инструментов и их задержки); уточнить: "
+        "трассировка запросов." + " Значение по умолчанию — допущение методики, не данные решения.",
     )
     sla_fit_servers: bool = Field(
         default=True,
@@ -420,11 +473,36 @@ class SizingInput(BaseModel):
         "Дефолт калиброван по методологии §Е.5.",
     )
 
+    calibration_profile: Optional[Literal["dense", "moe", "fp8"]] = Field(
+        default=None,
+        description="Ряд таблицы коэффициентов по умолчанию (Е.5): dense / moe / fp8. "
+        "Не задан — выбирается по типу модели: 1 байт на параметр → fp8, MoE → moe, "
+        "иначе dense. Из ряда берутся незаданные eta_prefill, eta_decode, eta_mem, "
+        "saturation_coeff_C, t_overhead; заданные явно не меняются.",
+    )
+
     # ── Optional: user-supplied GPU catalog (for Cost Estimate using catalog prices) ──
     custom_gpu_catalog: Optional[Union[List[Dict[str, Any]], Dict[str, Any]]] = Field(
         default=None,
         description="Пользовательский каталог GPU (массив или объект). Если задан — цена для Cost Estimate берётся из него.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_calibration_profile(cls, data: Any) -> Any:
+        """FLD-SZ-03: fill unset coefficients from the row for the model class."""
+        if not isinstance(data, dict):
+            return data
+        profile = data.get("calibration_profile") or calibration_profile_for(data)
+        row = CALIBRATION_PROFILES.get(profile)
+        if row is None:
+            return data
+        data = dict(data)
+        data["calibration_profile"] = profile
+        for name in CALIBRATION_FIELDS:
+            if data.get(name) is None:
+                data[name] = row["values"][name]
+        return data
 
     @model_validator(mode="after")
     def _validate_reasoning(self) -> "SizingInput":
@@ -616,6 +694,31 @@ class SizingOutput(BaseModel):
         "принята как у TP-группы одной стадии; EP распределяет экспертов внутри "
         "TP-группы. None — PP и EP не заданы.",
     )
+    eta_tp_note: Optional[str] = Field(
+        default=None,
+        description="Откуда взято η_TP: задано / допущение по интерконнекту / не применяется "
+        "при одном GPU на экземпляр.",
+    )
+    calibration_profile_used: Optional[str] = Field(
+        default=None,
+        description="Ряд таблицы коэффициентов по умолчанию (Е.5): dense / moe / fp8.",
+    )
+    calibration_source: Optional[str] = Field(
+        default=None, description="Источник значений ряда коэффициентов."
+    )
+    calibration_coefficients: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Применённые η_pf, η_dec, η_mem, C, T_overhead.",
+    )
+    calibration_overrides: Optional[List[str]] = Field(
+        default=None,
+        description="Коэффициенты, заданные явно и отличающиеся от ряда.",
+    )
+    methodology_default_fields: Optional[List[str]] = Field(
+        default=None,
+        description="Поля профиля нагрузки, оставленные по умолчанию — допущения методики, "
+        "не данные решения.",
+    )
     pp_degree_used: Optional[int] = Field(
         default=None, description="Использованный pp_degree (echo, для подтверждения)."
     )
@@ -660,8 +763,11 @@ class SizingOutput(BaseModel):
     )
     BS_real: Optional[int] = Field(
         default=None,
-        description="Реальный размер батча на экземпляр модели при сошедшемся числе "
-        "серверов (§6.2/§6.4). BS_real = min(BS_max, ⌈Ssim/(Ncount·Servers)⌉).",
+        description="Рабочий батч экземпляра — верхняя оценка по сессиям (все открытые "
+        "сессии экземпляра), а не измеренное число одновременно обрабатываемых "
+        "запросов (§6.2/§6.4). BS_real = min(BS_max, ⌈Ssim/(Ncount·Servers)⌉). "
+        "Для модели эффекта — предварительная оценка вместе с Th_pf и Th_dec из того же "
+        "состояния; окончательно — замер.",
     )
     iteration_count: Optional[int] = Field(
         default=None,
@@ -902,10 +1008,17 @@ class SizingOutput(BaseModel):
     # Demand-side metrics independent of GPU choice. Use these to set
     # tpm/rpm/parallel-request limits in LiteLLM-style proxies when this
     # solution shares a vLLM cluster with other tenants.
+    peak_user_rpm: Optional[float] = Field(
+        default=None,
+        description="Пиковые запросы пользователей в минуту = S_sim × R × K_SLA × 60, "
+        "без P_par и K_calls (FLD-SZ-20). Рядом с peak_rpm (обращения к модели): "
+        "например, 150 и 750 при P_par 5.",
+    )
     peak_rpm: float = Field(
         ...,
-        description="Пиковый rpm для шлюза = Ssim × R × K_calls × K_SLA × 60. "
-        "Учитывает агентный множитель — LiteLLM видит каждый LLM-вызов отдельным запросом.",
+        description="Пиковые обращения к модели (LLM RPM) для шлюза = "
+        "S_sim × P_par × R × K_calls × K_SLA × 60 (§9). LiteLLM видит каждый "
+        "LLM-вызов и каждую параллельную ветвь отдельным запросом.",
     )
     peak_tpm_input: float = Field(
         ...,
@@ -1344,9 +1457,10 @@ class VLMSizingInput(BaseModel):
         "уникальны для каждой страницы.",
     )
     t_ovh_vlm: confloat(ge=0.0) = Field(
-        default=T_OVERHEAD_DEFAULT,
-        description="Per-page overhead (preprocessing, postprocessing, T_ovh^VLM, И.7.1). "
-        "Калиброванный диапазон 0.05-0.20.",
+        default=T_OVH_VLM_DEFAULT,
+        description="Накладные расходы на страницу (предобработка, постобработка, "
+        "T_ovh^VLM, И.7.1), с. По умолчанию 0.12 — середина диапазона 0.05–0.20 "
+        "до калибровки (допущение, уточняется замером).",
     )
     o_fixed: confloat(ge=0.0) = Field(
         default=O_FIXED_DEFAULT, description="Per-forward memory overhead (GB)"
@@ -1515,6 +1629,11 @@ class VLMSizingOutput(BaseModel):
         description="Класс, выбранный для memory/throughput-сайзинга — обычно с "
         "самым большим SL_pf (наихудший по KV).",
     )
+    representative_class_note: Optional[str] = Field(
+        default=None,
+        description="Какой класс документов взят за образец для Th_pool^eff и почему "
+        "(Прил. И.8, FLD-SZ-21). None — один класс.",
+    )
     th_pool_eff_tokens_per_sec_per_gpu: Optional[float] = Field(
         default=None,
         description="Th_pool^eff: эффективная пропускная способность пула, "
@@ -1620,8 +1739,9 @@ class OCRSizingInput(BaseModel):
         "Эмпирическое; калибровка И.7.2. Обязательно для pipeline='ocr_gpu'.",
     )
     eta_ocr: confloat(gt=0.0, le=1.0) = Field(
-        default=0.85,
-        description="Утилизация OCR-парка (η_OCR, И.4.2). 0.7-0.85.",
+        default=ETA_OCR_DEFAULT,
+        description="Утилизация OCR-парка (η_OCR, И.4.2). Диапазон 0.70–0.85; "
+        "по умолчанию 0.78 — середина диапазона (допущение до замера).",
     )
     r_ocr_core: Optional[confloat(gt=0)] = Field(
         default=None,
@@ -1633,10 +1753,16 @@ class OCRSizingInput(BaseModel):
         description="Количество CPU-ядер для OCR-стадии (n_cores). "
         "Обязательно для pipeline='ocr_cpu'.",
     )
+    ocr_same_process: bool = Field(
+        default=False,
+        description="OCR и LLM работают в одном процессе. Задаёт T_handoff по умолчанию: "
+        "0 в одном процессе, иначе 0.02 с.",
+    )
     t_handoff: confloat(ge=0.0) = Field(
-        default=0.0,
-        description="Overhead на передачу OCR-вывода в LLM (T_handoff, И.4.2). "
-        "Типично 0 для in-process; 0.05-0.20 при network/serialization.",
+        default=T_HANDOFF_REMOTE,
+        description="Передача вывода OCR в LLM (T_handoff, И.4.2), с. Типично 0.01–0.03 с "
+        "при раздельных сервисах (сеть, сериализация), 0 — в одном процессе. "
+        "Не задан — 0.02 с, либо 0 при ocr_same_process=true (допущение до замера).",
     )
 
     # ── И.3.4: OCR output → LLM input ──
@@ -1748,7 +1874,7 @@ class OCRSizingInput(BaseModel):
                 "sla_page": 5.0,
                 "pipeline": "ocr_gpu",
                 "r_ocr_gpu": 8.0,
-                "eta_ocr": 0.85,
+                "eta_ocr": 0.78,
                 "chars_page": 3000,
                 "c_token": 3.5,
                 "n_prompt_sys": 1000,
@@ -1764,6 +1890,17 @@ class OCRSizingInput(BaseModel):
             }
         }
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_t_handoff(cls, data: Any) -> Any:
+        """FLD-SZ-17: T_handoff 0 in one process, otherwise 0.02 s."""
+        if isinstance(data, dict) and data.get("t_handoff") is None:
+            data = dict(data)
+            data["t_handoff"] = (
+                T_HANDOFF_IN_PROCESS if data.get("ocr_same_process") else T_HANDOFF_REMOTE
+            )
+        return data
 
 
 class OCRSizingOutput(BaseModel):
@@ -1892,6 +2029,11 @@ class OCRSizingOutput(BaseModel):
     representative_class_name: Optional[str] = Field(
         default=None,
         description="Класс с наибольшим SL_pf — определяет KV / throughput-сайзинг.",
+    )
+    representative_class_note: Optional[str] = Field(
+        default=None,
+        description="Какой класс документов взят за образец для Th_pool^eff и почему "
+        "(Прил. И.8, FLD-SZ-21). None — один класс.",
     )
     th_pool_eff_tokens_per_sec_per_gpu: Optional[float] = Field(
         default=None,

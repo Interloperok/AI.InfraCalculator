@@ -204,7 +204,7 @@ class ReportGenerator:
             label,
             {
                 "B": inp.gpu_mem_gb,
-                "C": self._resolve_gpu_tflops(inp),
+                "C": self._resolve_gpu_tflops(inp) * _eta_tp_for_report(inp),
                 "D": bandwidth,
                 "E": WEB_ROW_NOTE,
             },
@@ -312,7 +312,11 @@ class ReportGenerator:
                 "Решение итераций §6.4 = Sizing!D67",
             ),
             ("Подбор под SLA", r.sla_fit_status, "not_required | fitted | unreachable | disabled"),
-            ("BS_real", r.BS_real, "В итоговом состоянии"),
+            (
+                "BS_real",
+                r.BS_real,
+                "Верхняя оценка по сессиям в итоговом состоянии (не замер одновременных запросов)",
+            ),
             ("e2eLatency_load, с", r.e2e_latency_load, "Один LLM-вызов"),
             ("t_tools, с", inp.t_tools_request, "Время вне LLM на запрос"),
             ("e2eLatency_request, с", r.e2e_latency_request, "K_calls · e2eLatency_load + t_tools"),
@@ -321,6 +325,33 @@ class ReportGenerator:
             ("q", r.session_load_q, "Самосогласованность нагрузки сессии, допустимо ≤ 1 (§6.4)"),
             ("Статус результата", r.sizing_status, "ok | input_inconsistent | sla_unreachable"),
             ("MRT, токены", r.mrt_effective, r.mrt_note),
+            (None, None, None),
+            ("Допущения расчёта", None, None),
+            _sla_target_row(r),
+            (
+                "K_SLA",
+                inp.sla_reserve_KSLA,
+                _ksla_note(inp),
+            ),
+            (
+                "Ряд коэффициентов (Е.5)",
+                r.calibration_profile_used,
+                r.calibration_source,
+            ),
+            *_coefficient_rows(r),
+            ("η_TP", r.eta_tp_used, r.eta_tp_note),
+            ("Запросы пользователей, RPM", r.peak_user_rpm, "S_sim · R · K_SLA · 60 (§9)"),
+            (
+                "Обращения к модели, LLM RPM",
+                r.peak_rpm,
+                "S_sim · P_par · R · K_calls · K_SLA · 60 (§9)",
+            ),
+            (
+                "Поля по умолчанию",
+                len(r.methodology_default_fields or []),
+                "; ".join(r.methodology_default_fields or [])
+                or "нет — все поля профиля нагрузки заданы",
+            ),
         ]
         if r.mrt_sensitivity:
             rows.append(
@@ -355,6 +386,68 @@ def _sensitivity_cell(servers: dict[str, int], statuses: Optional[dict[str, str]
         return "—"
     status = (statuses or {}).get(key, "ok")
     return f"{servers[key]}" if status == "ok" else f"{servers[key]} ({status})"
+
+
+_COEFFICIENT_LABELS = (
+    ("eta_prefill", "η_pf"),
+    ("eta_decode", "η_dec"),
+    ("eta_mem", "η_mem"),
+    ("saturation_coeff_C", "C"),
+    ("t_overhead", "T_overhead, с"),
+)
+
+
+def _coefficient_rows(r: Any) -> list[tuple[Any, Any, Any]]:
+    coefficients = r.calibration_coefficients or {}
+    overrides = set(r.calibration_overrides or [])
+    return [
+        (
+            label,
+            coefficients.get(name),
+            "задано явно" if name in overrides else f"ряд {r.calibration_profile_used}",
+        )
+        for name, label in _COEFFICIENT_LABELS
+    ]
+
+
+def _ksla_note(inp: SizingInput) -> str:
+    """FLD-SZ-08: K_SLA is the only reserve; above 1.25 it needs a reason."""
+    if inp.sla_reserve_justification:
+        return f"Обоснование: {inp.sla_reserve_justification}"
+    if inp.sla_reserve_KSLA > 1.25:
+        return "Больше 1,25 без обоснования — укажите причину (резкие пики, пилот без данных)"
+    return "Единственный общий запас (§6.4), значение по умолчанию 1,25"
+
+
+def _fmt_seconds(value: Any) -> str:
+    return "—" if value is None else f"{float(value):.3f} с"
+
+
+def _sla_target_row(r: Any) -> tuple[Any, Any, Any]:
+    """FLD-SZ-07: an absent SLA target is stated, with the computed latencies."""
+    if r.ttft_sla_target is None and r.e2e_latency_sla_target is None:
+        return (
+            "Цель SLA",
+            "не задана",
+            "Проверка не выполнялась. Расчётные TTFT "
+            f"{_fmt_seconds(r.ttft_analyt)}, e2eLatency {_fmt_seconds(r.e2e_latency_load)}",
+        )
+    return ("Цель SLA", "задана", f"TTFT {r.ttft_sla_target}, e2e {r.e2e_latency_sla_target}")
+
+
+def _eta_tp_for_report(inp: SizingInput) -> float:
+    """η_TP folded into the GPU TFLOPS of the workbook (FLD-SZ-11).
+
+    The template has no η_TP cell; the API applies η_TP to both compute
+    branches, which is the same as scaling peak TFLOPS. Applied only when the
+    TP group spans more than one GPU, exactly as in ``run_sizing``.
+    """
+    from services.sizing_service import run_sizing
+
+    try:
+        return float(run_sizing(inp).eta_tp_used or 1.0)
+    except Exception:  # noqa: BLE001 — the API sheet reports the real error
+        return 1.0
 
 
 def _architecture_label(inp: SizingInput) -> str:

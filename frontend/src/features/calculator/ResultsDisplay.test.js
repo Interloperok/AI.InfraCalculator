@@ -131,7 +131,7 @@ describe("ResultsDisplay", () => {
     fireEvent.click(screen.getByRole("button", { name: /Download Excel Report/i }));
     expect(await screen.findByText("Network down")).toBeInTheDocument();
   });
-  it("shows the MRT source and the 25/50/100 % sensitivity (FLD-SZ-04)", () => {
+  it("shows the MRT source and the 25/50/100 % sensitivity", () => {
     render(
       <ResultsDisplay
         results={{
@@ -163,5 +163,57 @@ describe("ResultsDisplay", () => {
       />,
     );
     expect(screen.queryByTestId("mrt-note")).not.toBeInTheDocument();
+  });
+
+  it("states a missing SLA target instead of an empty notification bell", () => {
+    render(
+      <ResultsDisplay
+        results={{
+          ...baseResults,
+          ttft_sla_target: null,
+          e2e_latency_sla_target: null,
+          ttft_sla_pass: null,
+          e2e_latency_sla_pass: null,
+          sla_passed: null,
+        }}
+        loading={false}
+        error={null}
+        inputData={{}}
+      />,
+    );
+    expect(screen.getByTestId("sla-not-set")).toHaveTextContent("SLA not set, not checked");
+    expect(screen.queryByTitle("SLA notifications")).not.toBeInTheDocument();
+    // computed values are still shown
+    expect(screen.getAllByText(/0\.92/).length).toBeGreaterThan(0);
+  });
+
+  it("shows user RPM, LLM RPM, BS_real bound, η_TP and default fields", () => {
+    render(
+      <ResultsDisplay
+        results={{
+          ...baseResults,
+          peak_user_rpm: 150,
+          peak_rpm: 750,
+          BS_real: 42,
+          eta_tp_note: "η_TP = 0,8 (допущение: NVLink)",
+          calibration_profile_used: "dense",
+          calibration_source: "Е.5, ряд dense",
+          calibration_coefficients: { eta_prefill: 0.167 },
+          calibration_overrides: ["eta_prefill"],
+          methodology_default_fields: ["SP — системный промпт, токенов = 1000"],
+        }}
+        loading={false}
+        error={null}
+        inputData={{}}
+      />,
+    );
+    const block = screen.getByTestId("assumptions");
+    expect(block).toHaveTextContent("User requests, RPM150");
+    expect(block).toHaveTextContent("Model calls, LLM RPM750");
+    expect(block).toHaveTextContent("BS_real — upper bound from sessions42");
+    expect(block).toHaveTextContent("η_TP = 0,8");
+    expect(block).toHaveTextContent("set explicitly: eta_prefill");
+    expect(screen.getByTestId("default-fields")).toHaveTextContent("SP — системный промпт");
+    expect(screen.getByText("Peak LLM RPM")).toBeInTheDocument();
   });
 });

@@ -83,6 +83,10 @@ SCENARIOS = {
     "heavy_moe_reasoning": _v(**QMOE, internal_users=20000, reasoning_tokens_MRT=2000, eta_cache=0),
     "empirical": _v(th_prefill_empir=20000, th_decode_empir=40),
     "no_sla": _v(ttft_sla=None, e2e_latency_sla=None),
+    # FLD-SZ-11: η_TP by interconnect is folded into the workbook's TFLOPS.
+    "tp2_nvlink": _v(tp_multiplier_Z=2),
+    "tp2_pcie": _v(tp_multiplier_Z=2, interconnect="pcie5"),
+    "tp2_eta_set": _v(tp_multiplier_Z=2, eta_tp=0.7),
 }
 
 CELLS = {

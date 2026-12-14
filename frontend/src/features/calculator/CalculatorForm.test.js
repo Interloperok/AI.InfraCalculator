@@ -221,3 +221,17 @@ describe("Agentic presets: CoT-SC uses parallel branches", () => {
     expect(payload.k_calls).toBe(5);
   });
 });
+
+describe("CalculatorForm calibration defaults", () => {
+  it("submits the dense row of methodologyDefaults.json", () => {
+    // before: η_pf 0.2, η_dec 0.15, C 8 hard-coded in the form
+    const defaults = require("../../data/methodologyDefaults.json").profiles.dense.values;
+    const { onSubmit } = renderForm();
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.eta_prefill).toBe(defaults.eta_prefill);
+    expect(payload.eta_decode).toBe(defaults.eta_decode);
+    expect(payload.saturation_coeff_C).toBe(defaults.saturation_coeff_C);
+    expect(payload).not.toHaveProperty("sla_reserve_justification");
+  });
+});

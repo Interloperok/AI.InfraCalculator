@@ -85,4 +85,15 @@ describe("OCRResultsDisplay", () => {
     expect(screen.getByText("CPU")).toBeInTheDocument();
     expect(screen.getByText(/16 cores/)).toBeInTheDocument();
   });
+
+  it("names the representative class for a mixed stream (FLD-SZ-21)", () => {
+    render(
+      <OCRResultsDisplay
+        results={{ ...baseGpuResults, representative_class_note: "Класс-образец: «tech_doc»" }}
+        loading={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByTestId("representative-class-note")).toHaveTextContent("tech_doc");
+  });
 });

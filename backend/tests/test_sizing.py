@@ -78,6 +78,9 @@ EXCEL_INPUT = dict(
     gpus_per_server=8,
     kavail=0.9,
     tp_multiplier_Z=4,
+    # The Excel reference has no η_TP: pin the ideal 1.0 (the API default for
+    # an unknown interconnect is 0.5 since FLD-SZ-11).
+    eta_tp=1.0,
     saturation_coeff_C=10.0,  # C = 10 (Excel)
     # Compute
     gpu_flops_Fcount=312,  # 312 TFLOPS (A100 FP16)
