@@ -142,6 +142,7 @@
       "gpu_per_instance_changed": true
     },
     "input_warnings": [
+      "Тип интерконнекта не задан, η_TP^bw по NVLink.",
       "Результат чувствителен к EMP, уточните замером памяти: при EMP_model 1,15 и EMP_kv 1,2 число GPU на экземпляр 4 → 8, серверов 36 → 36."
     ],
     "sla_recommendations": null,

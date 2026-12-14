@@ -428,3 +428,14 @@ def test_rho_pf_max_is_an_input():
     assert strict.rho_pf_max_used == 0.6
     assert strict.batch_limits["prefill"] < _run("high_load_enterprise", eta_tp_bw=0.8).b_lim
     assert strict.servers_final > 38
+
+
+def test_unknown_interconnect_warns_when_tp_above_one():
+    table = _run("high_load_enterprise", gpus_per_server=8, interconnect=None)
+    flat = _run("high_load_enterprise", gpus_per_server=8, eta_tp_bw=0.8)
+    nvlink = _run("high_load_enterprise", gpus_per_server=8, interconnect="nvlink")
+    text = "Тип интерконнекта не задан, η_TP^bw по NVLink."
+    assert table.eta_tp_bw_used < 1.0  # TP > 1
+    assert text in table.input_warnings
+    assert text not in flat.input_warnings
+    assert text not in nvlink.input_warnings

@@ -771,6 +771,11 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
             "ограничение по загрузке prefill действует через время обслуживания."
         )
 
+    if gpu_tp > 1 and inp.eta_tp_bw is None:
+        ic = (inp.interconnect or "").strip().lower()
+        if not ic.startswith(("nvlink", "pcie", "infiniband", "roce")):
+            input_warnings.append("Тип интерконнекта не задан, η_TP^bw по NVLink.")
+
     # Состояние для публикации: расчётное; без него — ненагруженный экземпляр (b = 0).
     state = state_calc_d if state_calc_d is not None else st0
     BS_real = state_calc_d["b"] if state_calc_d is not None else None

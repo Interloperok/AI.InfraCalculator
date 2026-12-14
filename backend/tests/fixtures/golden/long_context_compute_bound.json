@@ -141,7 +141,9 @@
       "servers_final": 8,
       "gpu_per_instance_changed": false
     },
-    "input_warnings": [],
+    "input_warnings": [
+      "Тип интерконнекта не задан, η_TP^bw по NVLink."
+    ],
     "sla_recommendations": null,
     "servers_final": 8,
     "peak_rpm": 1316.25,
