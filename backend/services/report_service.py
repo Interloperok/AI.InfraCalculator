@@ -137,7 +137,10 @@ class ReportGenerator:
         ws["D15"] = inp.system_prompt_tokens_SP
         ws["D16"] = inp.user_prompt_tokens_Prp
         ws["D17"] = inp.answer_tokens_A
-        ws["D18"] = inp.reasoning_tokens_MRT
+        # FLD-SZ-04: the effective MRT (off / measured / 50 % of the limit / direct).
+        from services.sizing_service import resolve_mrt
+
+        ws["D18"] = resolve_mrt(inp)[0]
         ws["D19"] = inp.dialog_turns
         # h_reason (§2.2): reasoning of past turns kept in history.
         ws["D23"] = 1 if inp.reasoning_in_history else 0
@@ -317,7 +320,21 @@ class ReportGenerator:
             ("SLA выполнен", r.sla_passed, ""),
             ("q", r.session_load_q, "Самосогласованность нагрузки сессии, допустимо ≤ 1 (§6.4)"),
             ("Статус результата", r.sizing_status, "ok | input_inconsistent | sla_unreachable"),
+            ("MRT, токены", r.mrt_effective, r.mrt_note),
         ]
+        if r.mrt_sensitivity:
+            rows.append(
+                (
+                    "Чувствительность к MRT",
+                    None,
+                    "Servers_final при 25 / 50 / 100 % лимита: "
+                    + " / ".join(
+                        _sensitivity_cell(r.mrt_sensitivity, r.mrt_sensitivity_status, k)
+                        for k in ("25", "50", "100")
+                    )
+                    + " (справка, на статус не влияет)",
+                )
+            )
         for i, row in enumerate(rows, start=1):
             for j, v in enumerate(row, start=1):
                 if v is not None:
@@ -330,6 +347,14 @@ class ReportGenerator:
     def make_filename() -> str:
         """Build a filename stamped with the current date/time."""
         return f"sizing_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+
+
+def _sensitivity_cell(servers: dict[str, int], statuses: Optional[dict[str, str]], key: str) -> str:
+    """One MRT-sensitivity point: servers, plus the status when it is not ok."""
+    if key not in servers:
+        return "—"
+    status = (statuses or {}).get(key, "ok")
+    return f"{servers[key]}" if status == "ok" else f"{servers[key]} ({status})"
 
 
 def _architecture_label(inp: SizingInput) -> str:

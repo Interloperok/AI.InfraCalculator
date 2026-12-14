@@ -54,6 +54,15 @@ const fmtThroughput = (v) => {
 const interp = (s, vars) =>
   s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ""));
 
+// FLD-SZ-04: one point of the MRT sensitivity note; a non-ok status is shown
+// next to the number (sla_unreachable reports servers before the SLA fit).
+const sensitivityPoint = (results, key, t) => {
+  const servers = results.mrt_sensitivity?.[key];
+  if (servers === undefined) return "—";
+  const status = results.mrt_sensitivity_status?.[key];
+  return status && status !== "ok" ? `${servers} (${t(`results.mrt.status.${status}`)})` : servers;
+};
+
 // ── Tiny presentational sub-components ─────────────────────────────────
 
 const InfoTooltip = ({ text, align = "center", onColor = false }) => (
@@ -418,6 +427,26 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
           </p>
         </div>
       </div>
+
+      {/* ── Reasoning tokens (FLD-SZ-04): source + sensitivity ───────── */}
+      {results.mrt_note && results.mrt_source && results.mrt_source !== "off" && (
+        <div
+          data-testid="mrt-note"
+          className="rounded-lg px-3 py-2.5 border border-border bg-elevated text-sm text-fg"
+        >
+          <p className="font-semibold">{t("results.mrt.title")}</p>
+          <p className="text-muted">{results.mrt_note}</p>
+          {results.mrt_sensitivity && (
+            <p className="text-muted mt-1" data-testid="mrt-sensitivity">
+              {interp(t("results.mrt.sensitivity"), {
+                s25: sensitivityPoint(results, "25", t),
+                s50: sensitivityPoint(results, "50", t),
+                s100: sensitivityPoint(results, "100", t),
+              })}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ── Gateway Quotas ───────────────────────────────────────────── */}
       {showGateway && (

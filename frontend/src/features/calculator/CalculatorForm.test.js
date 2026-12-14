@@ -131,3 +131,59 @@ describe("CalculatorForm advanced sections", () => {
     expect(screen.getByText("Effective values applied to sizing")).toBeInTheDocument();
   });
 });
+
+describe("CalculatorForm reasoning tokens (FLD-SZ-04)", () => {
+  const openTokens = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("button", { name: /Token Budget/i }));
+  };
+
+  it("sends reasoning off and MRT 0 by default (no 4096 default)", () => {
+    const { onSubmit } = renderForm();
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.reasoning_enabled).toBe(false);
+    expect(payload.reasoning_tokens_MRT).toBe(0);
+    expect(payload).not.toHaveProperty("reasoning_limit_tokens");
+  });
+
+  it("presets without reasoning keep MRT at 0", () => {
+    const { onSubmit } = renderForm();
+    fireEvent.click(screen.getByText("7B / 2K users"));
+    submit();
+    expect(onSubmit.mock.calls[0][0].reasoning_tokens_MRT).toBe(0);
+    expect(onSubmit.mock.calls[0][0].reasoning_enabled).toBe(false);
+  });
+
+  it("requires a limit when reasoning is on, then sends it with the 50 % note", () => {
+    const { onSubmit } = renderForm();
+    openTokens();
+    fireEvent.click(screen.getByRole("radio", { name: "On" }));
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText(/set the reasoning token limit/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Reasoning limit/i), { target: { value: "4096" } });
+    expect(screen.getByTestId("reasoning-mrt-note")).toHaveTextContent(
+      "assumption: 50 % of the 4,096 limit",
+    );
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.reasoning_enabled).toBe(true);
+    expect(payload.reasoning_limit_tokens).toBe(4096);
+    expect(payload).not.toHaveProperty("reasoning_measured_tokens");
+  });
+
+  it("sends the measured average when given", () => {
+    const { onSubmit } = renderForm({
+      appliedConfig: { reasoning_enabled: true, reasoning_limit_tokens: 4096 },
+    });
+    openTokens();
+    fireEvent.change(screen.getByLabelText(/Measured average MRT/i), {
+      target: { value: "900" },
+    });
+    expect(screen.getByTestId("reasoning-mrt-note")).toHaveTextContent("MRT = 900 (measured)");
+    submit();
+    expect(onSubmit.mock.calls[0][0].reasoning_measured_tokens).toBe(900);
+  });
+});

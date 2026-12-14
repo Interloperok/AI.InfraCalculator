@@ -650,6 +650,28 @@ const en = {
   "form.validate.gpusPerServer": "GPUs per Server must be at least 1.",
   "form.validate.activeExceedsTotal":
     "Active parameters (MoE) cannot exceed total parameters. Check the values in the Model Architecture section.",
+  "form.validate.reasoningLimit":
+    "Reasoning is on: set the reasoning token limit (MRT_max) or a measured average.",
+  "form.reasoning.label": "Reasoning",
+  "form.reasoning.tooltip":
+    "h_think. Off — the model does not reason, MRT = 0. On — set the reasoning token limit from the model/engine config; without a measurement 50 % of the limit is used (methodology assumption, shown in the report); with a measurement — the measured average.",
+  "form.reasoning.off": "Off",
+  "form.reasoning.on": "On",
+  "form.reasoning.limit": "Reasoning limit (MRT_max)",
+  "form.reasoning.limitTooltip":
+    "Maximum reasoning tokens per call from the configuration (e.g. thinking budget / max reasoning tokens).",
+  "form.reasoning.measured": "Measured average MRT (optional)",
+  "form.reasoning.measuredTooltip":
+    "Measured average reasoning tokens per call: Avg Output Tokens − A. When 0, 50 % of the limit is used.",
+  "form.reasoning.noteOff": "MRT = 0 (reasoning off)",
+  "form.reasoning.noteAssumed": "MRT = {mrt} (assumption: 50 % of the {limit} limit, not measured)",
+  "form.reasoning.noteMeasured": "MRT = {mrt} (measured)",
+  "form.reasoning.noteNeedLimit": "Set the reasoning limit or a measured average",
+  "results.mrt.title": "Reasoning (MRT)",
+  "results.mrt.status.sla_unreachable": "SLA unreachable",
+  "results.mrt.status.input_inconsistent": "q > 1",
+  "results.mrt.sensitivity":
+    "Sensitivity: servers at 25 / 50 / 100 % of the limit — {s25} / {s50} / {s100}. For reference, does not affect the status.",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Error",

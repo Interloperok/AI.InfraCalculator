@@ -172,6 +172,9 @@ def auto_optimize(inp: AutoOptimizeInput) -> AutoOptimizeResponse:
                             system_prompt_tokens_SP=inp.system_prompt_tokens_SP,
                             user_prompt_tokens_Prp=inp.user_prompt_tokens_Prp,
                             reasoning_tokens_MRT=inp.reasoning_tokens_MRT,
+                            reasoning_enabled=inp.reasoning_enabled,
+                            reasoning_limit_tokens=inp.reasoning_limit_tokens,
+                            reasoning_measured_tokens=inp.reasoning_measured_tokens,
                             answer_tokens_A=inp.answer_tokens_A,
                             dialog_turns=inp.dialog_turns,
                             # KV
