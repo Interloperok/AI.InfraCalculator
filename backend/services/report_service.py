@@ -279,10 +279,10 @@ class ReportGenerator:
 
     @staticmethod
     def _write_api_result(wb: openpyxl.Workbook, inp: SizingInput) -> None:
-        """Лист «Итог API»: результат после §7.3 (объект SLA, t_tools) и §8 (подбор под SLA).
+        """Лист «Итог API»: итог расчёта по предельному батчу экземпляра.
 
-        Формулы листов Sizing/Iterations считают §6.4 без подбора под SLA и проверяют
-        SLA вызова. Итог для бюджета (AI-MET-04.02 п. 6.1.1) — значения этого листа.
+        Формулы листов Sizing/Iterations считают число серверов итерацией без предельного
+        батча и проверяют SLA одного вызова. Итог для бюджета — значения этого листа.
         """
         from services.sizing_service import MISSING_INPUT_LABELS, run_sizing
 
@@ -292,42 +292,83 @@ class ReportGenerator:
             logger.warning("Итог API не рассчитан: %s", exc)
             return
         ws = wb["Итог API"] if "Итог API" in wb.sheetnames else wb.create_sheet("Итог API")
+        constraint_labels = {
+            "memory": "память под KV-кэш",
+            "prefill": "загрузка prefill",
+            "session_rate": "частота запросов сессии",
+            "sla": "SLA",
+        }
+        calc, nom = r.state_calc, r.state_nom
         rows = [
-            ("Итог API после подбора под SLA (§8) — используется для бюджета", None, None),
+            ("Итог расчёта по предельному батчу — используется для бюджета", None, None),
             (
-                "Формулы листа Sizing считают §6.4 без подбора под SLA и проверяют SLA одного вызова; "
-                "при расхождении действует этот лист.",
+                "Формулы листов Sizing и Iterations считают число серверов итерацией без предельного "
+                "батча и проверяют SLA одного вызова; при расхождении действует этот лист.",
                 None,
                 None,
             ),
             (None, None, None),
             ("Величина", "Значение", "Пояснение"),
-            ("Servers_final", r.servers_final, "Итоговое число серверов (§8)"),
+            ("Servers_final", r.servers_final, "Итоговое число серверов"),
+            ("Серверов по вычислениям", r.servers_by_compute, "Пусто — не рассчитано"),
+            ("Серверов по памяти", r.servers_by_memory, ""),
             (
-                "Servers^* до подбора",
-                r.servers_before_sla_fit,
-                "Решение итераций §6.4 = Sizing!D67",
+                "Предельный батч b_lim",
+                r.b_lim,
+                "Наибольшее среднее число других вызовов в работе на экземпляре",
             ),
-            ("Подбор под SLA", r.sla_fit_status, "not_required | fitted | unreachable | disabled"),
-            ("BS_real", r.BS_real, "В итоговом состоянии"),
-            ("e2eLatency_load, с", r.e2e_latency_load, "Один LLM-вызов"),
+            (
+                "Ограничение батча",
+                constraint_labels.get(r.b_lim_constraint or "", r.b_lim_constraint),
+                "Что задаёт предельный батч",
+            ),
+            (
+                "Запас δ",
+                r.delta,
+                "Запас до ограничения; при δ < 0,1 результат чувствителен к входам",
+            ),
+            (
+                "Серверов без этого ограничения",
+                r.servers_unconstrained,
+                "Справочно, при чувствительном результате",
+            ),
+            ("Верхняя граница серверов", r.servers_cap, "Только при синхронном ожидании"),
+            (
+                "Максимальная частота запросов сессии R_max, 1/с",
+                r.r_max,
+                "При противоречивом входе",
+            ),
+            ("BW экземпляра, ГБ/с", r.bw_inst_gbs_used, "BW_GPU · GPU_TP · η_TP^bw"),
+            ("η_TP^bw", r.eta_tp_bw_used, "Ориентировочное значение, до калибровки на стенде"),
+            (
+                "Рабочий батч, расчётное состояние",
+                calc.bs_real if calc else None,
+                "С запасом K_SLA",
+            ),
+            (
+                "Рабочий батч, номинальное состояние",
+                nom.bs_real if nom else None,
+                "Без запаса K_SLA",
+            ),
+            ("e2eLatency_load, с", r.e2e_latency_load, "Один LLM-вызов, расчётное состояние"),
             ("t_tools, с", inp.t_tools_request, "Время вне LLM на запрос"),
             ("e2eLatency_request, с", r.e2e_latency_request, "K_calls · e2eLatency_load + t_tools"),
-            ("Объект e2e-SLA", r.e2e_sla_scope, "call | request (§7.3)"),
+            ("Объект e2e-SLA", r.e2e_sla_scope, "call | request"),
             ("SLA выполнен", r.sla_passed, ""),
-            ("q", r.session_load_q, "Самосогласованность нагрузки сессии, допустимо ≤ 1 (§6.4)"),
+            ("q", r.session_load_q, "Доля цикла сессии под запросом, допустимо ≤ 1 (только sync)"),
+            ("Статус результата", r.sizing_status, "Главный статус"),
             (
-                "Статус результата",
-                r.sizing_status,
-                "ok | incomplete_data (неполные данные, не для бюджета) | input_inconsistent | "
-                "sla_unreachable",
+                "Все статусы",
+                ", ".join(r.status_flags) if r.status_flags else "нет",
+                "ok | input_inconsistent | low_instance_memory | sla_unreachable | "
+                "frequency_margin_unreachable | result_sensitive",
             ),
             (
                 "Неполные данные",
                 ", ".join(MISSING_INPUT_LABELS.get(m, m) for m in r.missing_inputs)
                 if r.missing_inputs
                 else "нет",
-                "Отсутствующие физические входы (FLD-SZ-09)",
+                "Отсутствующие физические входы; при неполных данных результат не для бюджета",
             ),
         ]
         for note in r.input_warnings:
