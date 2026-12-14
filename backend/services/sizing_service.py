@@ -3,25 +3,33 @@ from __future__ import annotations
 import math
 
 from core.sizing_math import (
-    calc_bs_real,
-    calc_Cmodel,
+    DELTA_SENSITIVE,
+    calc_C_at_batch,
     calc_FPS,
     calc_Kbatch,
     calc_Ssim,
     calc_T,
-    calc_e2e_latency,
-    calc_e2e_latency_load,
-    calc_generation_time,
+    calc_b_mem,
+    calc_bw_inst,
+    calc_c_lim,
+    calc_delta,
+    calc_e2e_latency_load_at_batch,
+    calc_eta_tp_bw,
     calc_gpus_per_instance,
     calc_instances_per_server,
     calc_instances_per_server_tp,
+    calc_k_kv,
     calc_kv_free_per_instance_gb,
     calc_kv_mla,
     calc_kv_per_session_gb,
     calc_model_mem_gb,
     calc_p_effective,
+    calc_rho_pf,
     calc_servers_by_compute,
     calc_servers_by_memory,
+    calc_servers_cap,
+    calc_service_time,
+    calc_session_load_q,
     calc_sessions_per_server,
     calc_th_decode_analyt,
     calc_th_decode_mem,
@@ -31,14 +39,18 @@ from core.sizing_math import (
     calc_th_server_comp,
     calc_th_server_dec,
     calc_th_server_pf,
-    calc_ttft,
+    calc_ttft_at_batch,
+    calc_t_wait_pf,
+    calc_w_q,
+    find_max_batch,
     select_th_decode,
     select_th_prefill,
+    solve_working_batch,
 )
 from core.methodology_constants import EMP_KV_UPPER, EMP_MODEL_UPPER
 from core.workload import calc_d_attn, normalize_context
 from errors import ValidationAppError
-from models import SizingInput, SizingOutput
+from models import BatchState, SizingInput, SizingOutput
 from services.gpu_catalog_service import (
     lookup_gpu_bandwidth_gbs,
     lookup_gpu_price_usd,
@@ -52,6 +64,58 @@ MISSING_INPUT_LABELS: dict[str, str] = {
 }
 
 
+# Приоритет главного статуса (sizing_status); остальные применимые — в status_flags.
+_STATUS_PRIORITY = (
+    "input_inconsistent",
+    "low_instance_memory",
+    "sla_unreachable",
+    "frequency_margin_unreachable",
+    "result_sensitive",
+)
+
+
+def _primary_status(incomplete: bool, flags: list[str]) -> str:
+    if incomplete:
+        return "incomplete_data"
+    for status in _STATUS_PRIORITY:
+        if status in flags:
+            return status
+    return "ok"
+
+
+def _to_batch_state(st: dict | None) -> BatchState | None:
+    """Состояние экземпляра для публикации (расчётное или номинальное)."""
+    if st is None:
+        return None
+
+    def _r(x: float | None, nd: int = 4) -> float | None:
+        return round(x, nd) if x is not None and math.isfinite(x) else None
+
+    upper = bool(st["upper"])
+    note = None
+    if upper:
+        note = (
+            f"Число серверов определено верхней границей по сессиям: в работе одновременно не более "
+            f"{int(st['b']) + 1} вызовов, показатели — верхние оценки."
+        )
+    return BatchState(
+        load_label=st["label"],
+        is_upper_bound=upper,
+        bs_real=round(st["b"], 4),
+        calls_in_work=round(st["b"] + 1.0, 4),
+        th_pf=round(st["th_pf"], 4),
+        th_dec=round(st["th_dec"], 4),
+        cmodel=round(st["cmodel"], 6),
+        rho_pf=round(st["rho"], 4) if math.isfinite(st["rho"]) else 1.0,
+        t_wait_pf=_r(st["t_wait"]),
+        ttft=_r(st["ttft"]),
+        e2e_load=_r(st["e2e"]),
+        e2e_request=_r(st["e2e_request"]),
+        q=_r(st["q"]),
+        note=note,
+    )
+
+
 def run_sizing(inp: SizingInput) -> SizingOutput:
     """Sizing pipeline with input-quality checks (FLD-SZ-14).
 
@@ -61,7 +125,28 @@ def run_sizing(inp: SizingInput) -> SizingOutput:
     it does not change ``servers_final`` or ``sizing_status``.
     """
     out = _run_sizing_core(inp)
+    out = _with_eta_bw_sensitivity(inp, out)
     return _with_emp_upper_check(inp, out)
+
+
+def _with_eta_bw_sensitivity(inp: SizingInput, out: SizingOutput) -> SizingOutput:
+    """Справочно: число серверов при η_TP^bw ± 0,1.
+
+    Значения η_TP^bw из таблицы ориентировочные. Если число серверов задаёт ограничение
+    по частоте сессии или SLA, публикуются результаты при сдвиге η_TP^bw; итог не меняется.
+    """
+    if out.b_lim_constraint not in ("session_rate", "sla") or out.eta_tp_bw_used is None:
+        return out
+    if (out.gpus_per_instance or 1) * inp.tp_multiplier_Z <= 1:
+        return out
+    sens: dict[str, int | None] = {}
+    for key, shift in (("minus", -0.1), ("plus", 0.1)):
+        eta = min(1.0, max(0.01, out.eta_tp_bw_used + shift))
+        try:
+            sens[key] = _run_sizing_core(inp.model_copy(update={"eta_tp_bw": eta})).servers_final
+        except ValidationAppError:
+            sens[key] = None
+    return out.model_copy(update={"eta_tp_bw_sensitivity": sens})
 
 
 def _ru(x: float) -> str:
@@ -391,16 +476,32 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     # P11: η_TP scaling on prefill compute branch
     th_pf_compute_branch = th_pf_compute_branch * eta_tp_used
 
-    # ── §6.4: Iterative servers-by-compute fixed point (methodology §6.4 Шаги 1–4) ──
-    # Couples BS_real ↔ Servers. Both Th_pf(BS_real) and Th_dec(BS_real) are
-    # recomputed at the same BS_real on every iteration. Stop on exact
-    # Servers^(k+1) = Servers^(k); k_max = 20; status converged / oscillating /
-    # not_converged. All published metrics are taken at the final state S*.
-    MAX_ITER = 20
+    # ── §6.1–6.4: рабочий батч экземпляра и предельный батч b_lim ──
+    # Батч b — среднее число других вызовов, которые застаёт новый вызов; в работе
+    # одновременно n = b + 1 вызовов. Все показатели — функции b; число серверов
+    # получается из предельного батча без перебора по Servers.
     effective_R = inp.rps_per_session_R * k_calls
+    R_session = float(inp.rps_per_session_R)
+    K_SLA = float(inp.sla_reserve_KSLA)
+    is_sync = inp.wait_mode != "async"
+    t_tools = float(inp.t_tools_request)
     bw_value = bw_gpu if bw_gpu is not None else 0.0
 
-    def _p_eff(bs: int) -> float:
+    # Е.5б: BW экземпляра = BW_GPU · GPU_TP · η_TP^bw; GPU_TP — TP-группа одной стадии.
+    gpu_tp = max(1, int(GPUcount_z))
+    if gpu_tp <= 1:
+        eta_tp_bw_used = 1.0
+    elif inp.eta_tp_bw is not None:
+        eta_tp_bw_used = float(inp.eta_tp_bw)
+    else:
+        eta_tp_bw_used = calc_eta_tp_bw(gpu_tp, inp.interconnect)
+    bw_inst = calc_bw_inst(bw_value, gpu_tp, eta_tp_bw_used)
+    k_kv = calc_k_kv(gpu_tp, int(inp.num_kv_heads or 1), is_mla=is_mla)
+    rho_pf_max = float(inp.rho_pf_max)
+    BS_max = int(S_TP_z)
+    b_hi = float(max(BS_max - 1, 0))
+
+    def _p_eff(bs: float) -> float:
         if is_moe_detailed:
             return calc_p_effective(
                 p_dense=float(inp.params_dense or 0),
@@ -413,10 +514,9 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
             return float(inp.params_billions)
         return p_active
 
-    def _state_at_bs(bs_r: int) -> dict:
-        """Per-instance throughput state at a given batch size (methodology §6.1–6.2)."""
-        p_eff_local = _p_eff(bs_r)
-        # Prefill at this BS
+    def _inst(b: float) -> dict:
+        """Состояние экземпляра при батче b (§6.1–6.2, §7.1–7.2)."""
+        n = b + 1.0
         if inp.th_prefill_empir:
             th_pf_mem_local = 0.0
             th_pf_local = float(inp.th_prefill_empir)
@@ -424,138 +524,224 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         elif engine_mode == "continuous":
             th_pf_mem_local = calc_th_prefill_cb_mem(
                 c_pf=int(inp.c_pf or 256),
-                bw_gpu_gbs=bw_value,
+                bw_gpu_gbs=bw_inst,
                 eta_mem=inp.eta_mem,
-                p_effective_at_bs_plus_1=_p_eff(bs_r + 1),
+                p_effective_at_bs_plus_1=_p_eff(n),
                 b_quant=inp.bytes_per_param,
                 mkv_gb=MKV,
-                bs_real=bs_r,
+                bs_real=b,
                 o_fixed_gb=inp.o_fixed,
+                k_kv=k_kv,
             )
             th_pf_local, pf_mode = select_th_prefill(th_pf_compute_branch, th_pf_mem_local)
         else:
             th_pf_mem_local = 0.0
             th_pf_local = th_pf_compute_branch
             pf_mode = "static"
-        # Decode at this BS: compute branch per session, mem branch per session
-        th_dec_cmp_session = th_dec_analyt / bs_r if bs_r > 0 else th_dec_analyt
+        p_eff_local = _p_eff(n)
+        th_dec_cmp = th_dec_analyt / n
         th_dec_mem_local = calc_th_decode_mem(
-            bw_gpu_gbs=bw_value,
+            bw_gpu_gbs=bw_inst,
             eta_mem=inp.eta_mem,
             params_billions=p_eff_local,
             b_quant=inp.bytes_per_param,
             mkv_gb=MKV,
-            bs_real=bs_r,
+            bs_real=n,
             o_fixed_gb=inp.o_fixed,
+            k_kv=k_kv,
         )
         if inp.th_decode_empir:
-            dec_sel = inp.th_decode_empir
+            dec_sel = float(inp.th_decode_empir)
             dec_mode = "empirical"
         else:
-            dec_sel, dec_mode = select_th_decode(th_dec_cmp_session, th_dec_mem_local)
-        th_dec_session = dec_sel * inp.k_spec
-        cm = calc_Cmodel(SL_pf_eff, th_pf_local, Tdec, th_dec_session, bs_real=bs_r)
+            dec_sel, dec_mode = select_th_decode(th_dec_cmp, th_dec_mem_local)
+        th_dec_local = dec_sel * inp.k_spec
+        w = calc_service_time(SL_pf_eff, th_pf_local, Tdec, th_dec_local)
+        c = calc_C_at_batch(b, w)
+        rho = calc_rho_pf(b, SL_pf_eff, th_pf_local, w)
+        t_wait = calc_t_wait_pf(rho, SL_pf_eff, th_pf_local)
+        e2e = calc_e2e_latency_load_at_batch(w, t_wait, inp.t_overhead)
+        ttft = calc_ttft_at_batch(t_wait, SL_pf_eff, th_pf_local, th_dec_local, inp.t_overhead)
         return {
-            "bs_real": bs_r,
+            "b": b,
             "p_effective": p_eff_local,
-            "th_dec_compute_per_session": th_dec_cmp_session,
+            "th_dec_compute_per_session": th_dec_cmp,
             "th_dec_mem": th_dec_mem_local,
-            "th_dec": th_dec_session,
+            "th_dec": th_dec_local,
             "mode_decode_bound": dec_mode,
             "th_pf_compute": th_pf_compute_branch,
             "th_pf_mem": th_pf_mem_local,
             "th_pf": th_pf_local,
             "mode_prefill_bound": pf_mode,
-            "cmodel": cm,
+            "w": w,
+            "cmodel": c,
+            "rho": rho,
+            "t_wait": t_wait,
+            "e2e": e2e,
+            "ttft": ttft,
         }
 
-    def _iteration_state(servers_in: int) -> dict:
-        bs_r = calc_bs_real(Ssim, NcountTP, servers_in, bs_max=S_TP_z)
-        st = _state_at_bs(bs_r)
-        th_srv = calc_th_server_comp(NcountTP, st["cmodel"])
-        sc = calc_servers_by_compute(Ssim, effective_R, inp.sla_reserve_KSLA, th_srv)
-        if sc is math.inf:
+    def _e2e_request(e2e_call: float) -> float:
+        return e2e_call * k_calls + t_tools
+
+    def _sla_value(st: dict) -> float:
+        return _e2e_request(st["e2e"]) if inp.e2e_sla_scope == "request" else st["e2e"]
+
+    def _sla_ok(b: float) -> bool:
+        st = _inst(b)
+        if inp.ttft_sla is not None and not st["ttft"] <= inp.ttft_sla:
+            return False
+        if inp.e2e_latency_sla is not None and not _sla_value(st) <= inp.e2e_latency_sla:
+            return False
+        return True
+
+    st0 = _inst(0.0)
+    if not math.isfinite(st0["w"]):
+        raise ValidationAppError(
+            "Пропускная способность сервера = 0. "
+            "Проверьте TFLOPS GPU, throughput или кол-во экземпляров на сервер."
+        )
+    e2e0 = st0["e2e"]
+    has_sla = inp.ttft_sla is not None or inp.e2e_latency_sla is not None
+
+    def _c_of_b(b: float) -> float:
+        return _inst(b)["cmodel"]
+
+    def _servers_for(b_lim_val: float) -> tuple[int | None, int | None, int | None]:
+        """(по потоку, Servers_cap, Servers_comp) при предельном батче b_lim_val (§6.4)."""
+        cap_val: int | None = None
+        if is_sync:
+            cap_calc = calc_servers_cap(Ssim, NcountTP, max(b_lim_val, 0.0))
+            cap_val = None if cap_calc is math.inf else int(cap_calc)
+        if b_lim_val <= 0:
+            return None, cap_val, cap_val
+        c_lim_val = calc_c_lim(_c_of_b, b_lim_val)
+        th_srv = calc_th_server_comp(NcountTP, c_lim_val)
+        flux_calc = calc_servers_by_compute(Ssim, effective_R, K_SLA, th_srv)
+        if flux_calc is math.inf:
             raise ValidationAppError(
                 "Пропускная способность сервера = 0. "
                 "Проверьте TFLOPS GPU, throughput или кол-во экземпляров на сервер."
             )
-        st["th_server_comp"] = th_srv
-        st["servers_comp"] = sc
+        flux_val = int(flux_calc)
+        comp_val = min(flux_val, cap_val) if cap_val is not None else flux_val
+        return flux_val, cap_val, comp_val
+
+    # ── Статусы и ограничения предельного батча (§6.4) ──
+    status_flags: list[str] = []
+    r_max: float | None = None
+    w_q_used: float | None = None
+    b_mem = calc_b_mem(BS_max, with_margin=not is_sync)
+    low_memory = b_mem <= 0
+    q0_nom = R_session * (k_calls * e2e0 + t_tools)
+    inconsistent = is_sync and q0_nom > 1.0 + 1e-12
+    freq_margin = is_sync and not inconsistent and K_SLA * q0_nom > 1.0 + 1e-12
+    sla_unreach = False
+
+    batch_limits: dict[str, float | None] = {
+        "memory": max(b_mem, 0.0),
+        "prefill": None,
+        "session_rate": None,
+        "sla": None,
+    }
+    b_lim: float | None = None
+    b_lim_constraint: str | None = None
+    delta: float | None = None
+    servers_unconstrained: int | None = None
+    flux_servers: int | None = None
+    servers_cap: int | None = None
+    servers_comp: int | None = None
+
+    if inconsistent:
+        # R > R_max: последовательная сессия не может подать запросы с такой частотой.
+        r_max = 1.0 / (k_calls * e2e0 + t_tools)
+        status_flags.append("input_inconsistent")
+        if low_memory:
+            status_flags.append("low_instance_memory")
+    else:
+        if has_sla and not _sla_ok(0.0):
+            sla_unreach = True
+        if not low_memory:
+            b_pf = find_max_batch(lambda b: _inst(b)["rho"] <= rho_pf_max, b_hi)
+            batch_limits["prefill"] = b_pf
+            if is_sync:
+                w_q_used = calc_w_q(R_session, 1.0 if freq_margin else K_SLA, k_calls, t_tools)
+                batch_limits["session_rate"] = find_max_batch(
+                    lambda b: _inst(b)["e2e"] <= w_q_used, b_pf
+                )
+            if has_sla and not sla_unreach:
+                batch_limits["sla"] = find_max_batch(_sla_ok, b_pf)
+        order = ("memory", "prefill", "session_rate", "sla")
+        if low_memory:
+            b_lim, b_lim_constraint = 0.0, "memory"
+        else:
+            b_lim, b_lim_constraint = None, None
+            for key in order:
+                val = batch_limits[key]
+                if val is not None and (b_lim is None or val < b_lim):
+                    b_lim, b_lim_constraint = val, key
+        if low_memory:
+            status_flags.append("low_instance_memory")
+        if sla_unreach:
+            status_flags.append("sla_unreachable")
+        if freq_margin:
+            status_flags.append("frequency_margin_unreachable")
+
+        # δ — запас до ограничения, задающего b_lim.
+        if b_lim_constraint == "session_rate" and w_q_used:
+            delta = calc_delta(w_q_used, e2e0)
+        elif b_lim_constraint == "sla":
+            margins = []
+            if inp.ttft_sla is not None:
+                margins.append(calc_delta(inp.ttft_sla, st0["ttft"]))
+            if inp.e2e_latency_sla is not None:
+                margins.append(calc_delta(inp.e2e_latency_sla, _sla_value(st0)))
+            delta = min(margins) if margins else None
+        flux_servers, servers_cap, servers_comp = _servers_for(b_lim or 0.0)
+        if delta is not None and delta < DELTA_SENSITIVE:
+            status_flags.append("result_sensitive")
+            rest = [v for k, v in batch_limits.items() if v is not None and k != b_lim_constraint]
+            _, _, servers_unconstrained = _servers_for(min(rest) if rest else 0.0)
+        # Асинхронное ожидание при b_lim = 0: расчёт по вычислениям не выполняется.
+
+    servers_colo = max(servers_mem, servers_comp) if servers_comp is not None else servers_mem
+
+    # ── Два состояния при итоговом числе серверов (§6.2, §8) ──
+    capped = bool(
+        servers_comp is not None
+        and servers_cap is not None
+        and servers_comp == servers_cap
+        and servers_colo == servers_cap
+        and (flux_servers is None or servers_cap <= flux_servers)
+    )
+
+    def _make_state(label: str, lam_total: float) -> dict | None:
+        if servers_comp is None or b_lim is None:
+            return None
+        k_state = K_SLA if label == "calc" else 1.0
+        if capped:
+            b_val = float(math.floor(b_lim))
+            upper = True
+        else:
+            lam_inst = lam_total / (NcountTP * servers_colo)
+            root = solve_working_batch(_c_of_b, lam_inst, b_hi)
+            upper = root is None
+            b_val = float(math.floor(b_lim)) if root is None else root
+        st = _inst(b_val)
+        st["label"] = label
+        st["upper"] = upper
+        st["q"] = (
+            None
+            if not is_sync
+            else calc_session_load_q(R_session, k_state, k_calls, st["e2e"], t_tools)
+        )
+        st["e2e_request"] = _e2e_request(st["e2e"])
         return st
 
-    def _self_consistent(s: int) -> bool:
-        return max(servers_mem, _iteration_state(s)["servers_comp"]) <= s
+    lam_nom = Ssim * effective_R
+    state_calc_d = _make_state("calc", lam_nom * K_SLA)
+    state_nom_d = _make_state("nom", lam_nom)
 
-    trajectory = [servers_mem]
-    iteration_status = "not_converged"
-    servers_star = servers_mem
-    iteration_count = 0
-    for k in range(MAX_ITER):
-        iteration_count = k + 1
-        nxt = max(servers_mem, _iteration_state(trajectory[-1])["servers_comp"])
-        if nxt == trajectory[-1]:
-            iteration_status = "converged"
-            servers_star = nxt
-            break
-        trajectory.append(nxt)
-    else:
-        candidate = max(trajectory[-1], trajectory[-2])
-        if _self_consistent(candidate):
-            iteration_status = "oscillating"
-            servers_star = candidate
-        else:
-            # Smallest self-consistent S* ≥ candidate (methodology §6.4 Шаг 4.3).
-            s = candidate
-            while not _self_consistent(s) and s < candidate * 64 + 64:
-                s += 1
-            servers_star = s
-            iteration_status = "not_converged"
-
-    # ── §7.3 / §8: подбор числа серверов под SLA ──
-    # Увеличение Servers снижает BS_real и задержку (§7.3). Перебираются
-    # значения BS_real от текущего вниз до 1; принимается первое состояние,
-    # в котором выполнены SLA и самосогласованность нагрузки (§6.4, q ≤ 1).
-    state_bs1 = _state_at_bs(1)
-    ttft_bs1 = calc_ttft(SL_pf_eff, state_bs1["th_pf"], state_bs1["th_dec"], inp.t_overhead)
-    e2e_latency_analyt = calc_e2e_latency(ttft_bs1, calc_generation_time(Tdec, state_bs1["th_dec"]))
-
-    def _latency(st: dict) -> tuple[float, float, float]:
-        ttft = calc_ttft(SL_pf_eff, st["th_pf"], st["th_dec"], inp.t_overhead)
-        e2e_call = max(e2e_latency_analyt, calc_e2e_latency_load(st["bs_real"], st["cmodel"]))
-        return ttft, e2e_call, e2e_call * k_calls + inp.t_tools_request
-
-    def _sla_ok(st: dict) -> bool:
-        ttft, e2e_call, e2e_req = _latency(st)
-        e2e = e2e_req if inp.e2e_sla_scope == "request" else e2e_call
-        ok = True
-        if inp.ttft_sla is not None:
-            ok = ok and inp.ttft_sla >= ttft
-        if inp.e2e_latency_sla is not None:
-            ok = ok and inp.e2e_latency_sla >= e2e
-        return ok
-
-    servers_before_sla_fit = servers_star
-    has_sla = inp.ttft_sla is not None or inp.e2e_latency_sla is not None
-    if not has_sla:
-        sla_fit_status = "not_required"
-    elif not inp.sla_fit_servers:
-        sla_fit_status = "disabled"
-    else:
-        st0 = _iteration_state(servers_star)
-        sla_fit_status = "not_required"
-        if not _sla_ok(st0):
-            sla_fit_status = "unreachable"
-            b = st0["bs_real"] - 1
-            while b >= 1:
-                s_b = max(servers_star, math.ceil(Ssim / (NcountTP * b)))
-                st = _iteration_state(s_b)
-                if st["bs_real"] <= b and _sla_ok(st) and _self_consistent(s_b):
-                    servers_star = s_b
-                    sla_fit_status = "fitted"
-                    break
-                b -= 1
-
-    # Final single state at S*.
     # FLD-SZ-09: BW_GPU is a physical input. Without it the memory-bound
     # branches are skipped and the result is optimistic (compute-only); it is
     # kept as a preliminary estimate but marked "incomplete data, not for budget".
@@ -574,9 +760,20 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
             "Устройство MoE не задано (params_dense, params_moe, n_experts, k_experts): "
             "для чтения весов взята верхняя оценка P_total."
         )
-    state = _iteration_state(servers_star)
+    if inp.th_decode_empir:
+        input_warnings.append(
+            "Скорость decode задана одной точкой: она не зависит от батча, "
+            "рост нагрузки на экземпляр не снижает её в расчёте."
+        )
+    if engine_mode == "static" and not inp.th_prefill_empir:
+        input_warnings.append(
+            "Статический батчинг: prefill принят не зависящим от батча (оценка), "
+            "ограничение по загрузке prefill действует через время обслуживания."
+        )
 
-    BS_real = state["bs_real"]
+    # Состояние для публикации: расчётное; без него — ненагруженный экземпляр (b = 0).
+    state = state_calc_d if state_calc_d is not None else st0
+    BS_real = state_calc_d["b"] if state_calc_d is not None else None
     p_effective = state["p_effective"]
     th_dec_compute_per_session = state["th_dec_compute_per_session"]
     th_dec_mem = state["th_dec_mem"]
@@ -587,44 +784,38 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     th_pf = state["th_pf"]
     mode_prefill_bound = state["mode_prefill_bound"]
     Cmodel = state["cmodel"]
-    th_server = state["th_server_comp"]
-    # §6.4 Шаг 4: Servers^comp = comp(S*) when converged, S* otherwise, so
-    # that max(Servers_mem, Servers_comp) = S*.
-    servers_comp = (
-        state["servers_comp"]
-        if iteration_status == "converged" and sla_fit_status != "fitted"
-        else servers_star
-    )
-
-    # §6.2: prefill utilisation diagnostic ρ_pf = C_model·SL_pf_eff / Th_pf
-    rho_pf = Cmodel * SL_pf_eff / th_pf if th_pf > 0 else None
+    c_lim_pub = calc_c_lim(_c_of_b, b_lim) if b_lim else 0.0
+    th_server = calc_th_server_comp(NcountTP, c_lim_pub)
+    rho_pf = state["rho"] if math.isfinite(state["rho"]) else None
 
     # ── Section 7: TTFT and e2eLatency ──
-    # SLA is checked at the final batch BS*; TTFT(1) / e2e_analyt are the
-    # unloaded single-request lower bounds (informational).
-    ttft_analyt = calc_ttft(SL_pf_eff, th_pf, th_dec, inp.t_overhead)
-    gen_time_analyt = calc_generation_time(Tdec, th_dec)
-    e2e_latency_load = max(e2e_latency_analyt, calc_e2e_latency_load(BS_real, Cmodel))
-    e2e_latency_request = e2e_latency_load * k_calls + inp.t_tools_request
+    # SLA проверяется в расчётном состоянии; TTFT(0) / e2e_analyt = e2e_load(0) —
+    # нижние оценки ненагруженного экземпляра.
+    ttft_bs1 = st0["ttft"]
+    e2e_latency_analyt = e2e0
+    gen_time_analyt = Tdec / st0["th_dec"] if st0["th_dec"] > 0 else float("inf")
+    ttft_analyt = state["ttft"]
+    e2e_latency_load = state["e2e"]
+    e2e_latency_request = _e2e_request(e2e_latency_load)
     e2e_latency_for_sla = (
         e2e_latency_request if inp.e2e_sla_scope == "request" else e2e_latency_load
     )
-    # §6.4: самосогласованность нагрузки последовательной сессии
     session_load_q = (
-        inp.rps_per_session_R
-        * inp.sla_reserve_KSLA
-        * (k_calls * e2e_latency_load + inp.t_tools_request)
+        state_calc_d["q"]
+        if state_calc_d is not None
+        else (calc_session_load_q(R_session, K_SLA, k_calls, e2e0, t_tools) if is_sync else None)
     )
-    session_consistent = inp.wait_mode == "async" or session_load_q <= 1.0 + 1e-9
+    session_consistent = not inconsistent
 
     ttft_sla_pass = None
     e2e_latency_sla_pass = None
     sla_passed = None
 
-    if inp.ttft_sla is not None:
-        ttft_sla_pass = inp.ttft_sla >= ttft_analyt
-    if inp.e2e_latency_sla is not None:
-        e2e_latency_sla_pass = inp.e2e_latency_sla >= e2e_latency_for_sla
+    if not inconsistent:
+        if inp.ttft_sla is not None:
+            ttft_sla_pass = inp.ttft_sla >= ttft_analyt
+        if inp.e2e_latency_sla is not None:
+            e2e_latency_sla_pass = inp.e2e_latency_sla >= e2e_latency_for_sla
 
     checks = [value for value in (ttft_sla_pass, e2e_latency_sla_pass) if value is not None]
     if checks:
@@ -693,6 +884,16 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         float(inp.pd_eta_mem_pool) if inp.pd_eta_mem_pool is not None else float(inp.eta_mem)
     )
 
+    # Пулы считаются по предельному батчу b_lim (§6.4): пропускная способность
+    # одного экземпляра не зависит от числа серверов. Нет b_lim > 0 — пулы не считаются.
+    pd_state = _inst(b_lim) if b_lim is not None and b_lim > 0 else None
+    pd_b = pd_state["b"] if pd_state is not None else 0.0
+    pd_th_pf_compute = pd_state["th_pf_compute"] if pd_state is not None else 0.0
+    pd_th_pf_mem = pd_state["th_pf_mem"] if pd_state is not None else 0.0
+    pd_th_dec_mem = pd_state["th_dec_mem"] if pd_state is not None else 0.0
+    pd_th_dec_cmp = pd_state["th_dec_compute_per_session"] if pd_state is not None else 0.0
+    pd_th_dec = pd_state["th_dec"] if pd_state is not None else 0.0
+
     # Pool-specific prefill throughput. Compute branch is linear in η_pf;
     # mem branch is independent of η_pf. Empirical override (when set) is a
     # measured value that bypasses analytical scaling.
@@ -700,38 +901,37 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         th_pf_pool = float(inp.th_prefill_empir)
     else:
         pf_scale = eta_pf_pool_used / inp.eta_prefill if inp.eta_prefill > 0 else 1.0
-        th_pf_compute_scaled = th_pf_compute * pf_scale if th_pf_compute > 0 else 0.0
-        if engine_mode == "continuous" and th_pf_mem > 0 and th_pf_compute_scaled > 0:
-            th_pf_pool = min(th_pf_compute_scaled, th_pf_mem)
+        th_pf_compute_scaled = pd_th_pf_compute * pf_scale if pd_th_pf_compute > 0 else 0.0
+        if engine_mode == "continuous" and pd_th_pf_mem > 0 and th_pf_compute_scaled > 0:
+            th_pf_pool = min(th_pf_compute_scaled, pd_th_pf_mem)
         elif th_pf_compute_scaled > 0:
             th_pf_pool = th_pf_compute_scaled
         else:
-            th_pf_pool = th_pf_mem if engine_mode == "continuous" else 0.0
+            th_pf_pool = pd_th_pf_mem if engine_mode == "continuous" else 0.0
 
     # Pool-specific decode per-session throughput. Mem branch is linear in
     # η_mem; compute branch (per session) is independent of η_mem.
     if inp.th_decode_empir:
-        th_dec_session_pool = float(th_dec)
+        th_dec_session_pool = float(pd_th_dec)
     else:
         mem_scale = eta_mem_pool_used / inp.eta_mem if inp.eta_mem > 0 else 1.0
-        th_dec_mem_scaled = th_dec_mem * mem_scale if th_dec_mem > 0 else 0.0
-        if th_dec_mem_scaled > 0 and th_dec_compute_per_session > 0:
-            sel = min(th_dec_compute_per_session, th_dec_mem_scaled)
+        th_dec_mem_scaled = pd_th_dec_mem * mem_scale if pd_th_dec_mem > 0 else 0.0
+        if th_dec_mem_scaled > 0 and pd_th_dec_cmp > 0:
+            sel = min(pd_th_dec_cmp, th_dec_mem_scaled)
         elif th_dec_mem_scaled > 0:
             sel = th_dec_mem_scaled
-        elif th_dec_compute_per_session > 0:
-            sel = th_dec_compute_per_session
+        elif pd_th_dec_cmp > 0:
+            sel = pd_th_dec_cmp
         else:
             sel = 0.0
         th_dec_session_pool = sel * inp.k_spec
 
     # Per-server pool throughput (req/sec).
     th_server_pf_val = calc_th_server_pf(NcountTP, th_pf_pool, SL_pf_eff)
-    th_server_dec_val = calc_th_server_dec(NcountTP, th_dec_session_pool, BS_real, Tdec)
+    th_server_dec_val = calc_th_server_dec(NcountTP, th_dec_session_pool, pd_b, Tdec)
 
     # Per-pool server counts. Reuse §6.4 K_SLA framework with effective_R
     # (P8 amplification by K_calls).
-    effective_R = inp.rps_per_session_R * k_calls
     servers_pf_count = calc_servers_by_compute(
         Ssim, effective_R, inp.sla_reserve_KSLA, th_server_pf_val
     )
@@ -754,7 +954,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     if (
         not inp.use_pd_disagg
         and servers_pd_total is not None
-        and servers_comp not in (0, math.inf)
+        and servers_comp
         and servers_pd_total < 0.7 * servers_comp
     ):
         savings_pct = round((1 - servers_pd_total / servers_comp) * 100)
@@ -768,7 +968,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     if inp.use_pd_disagg and servers_pd_total is not None:
         servers_final = max(servers_mem, servers_pd_total)
     else:
-        servers_final = max(servers_mem, servers_comp)
+        servers_final = servers_colo
 
     # ── Cost estimate (from GPU catalog price: custom catalog or gpu_data.json) ──
     custom_catalog_list = None
@@ -837,10 +1037,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         p_active_used=p_active,
         p_effective_used=round(p_effective, 4),
         is_moe_detailed=is_moe_detailed,
-        BS_real=BS_real,
-        iteration_count=iteration_count,
-        iteration_status=iteration_status,
-        servers_trajectory=trajectory,
+        BS_real=round(BS_real, 4) if BS_real is not None else None,
         rho_pf=round(rho_pf, 4) if rho_pf is not None else None,
         d_attn_prefill=d_attn_pf,
         d_attn_decode=d_attn_dec,
@@ -863,6 +1060,22 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         Cmodel_rps=Cmodel,
         th_server_comp=th_server,
         servers_by_compute=servers_comp,
+        b_lim=round(b_lim, 4) if b_lim is not None else None,
+        b_lim_constraint=b_lim_constraint,
+        batch_limits={k: (round(v, 4) if v is not None else None) for k, v in batch_limits.items()}
+        if not inconsistent
+        else None,
+        delta=round(delta, 4) if delta is not None else None,
+        servers_unconstrained=servers_unconstrained,
+        servers_cap=servers_cap,
+        r_max=round(r_max, 6) if r_max is not None else None,
+        eta_tp_bw_used=round(eta_tp_bw_used, 4),
+        bw_inst_gbs_used=round(bw_inst, 2) if bw_inst > 0 else None,
+        k_kv_used=round(k_kv, 4),
+        rho_pf_max_used=rho_pf_max,
+        state_calc=_to_batch_state(state_calc_d),
+        state_nom=_to_batch_state(state_nom_d),
+        status_flags=status_flags,
         # Section Ж (P10): PD-disaggregation
         pd_disagg_used=bool(inp.use_pd_disagg),
         th_server_pf=round(th_server_pf_val, 4) if th_server_pf_val > 0 else None,
@@ -896,19 +1109,9 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         wait_mode=inp.wait_mode,
         e2e_latency_request=round(e2e_latency_request, 4),
         parallel_branches_P=inp.parallel_branches_P,
-        session_load_q=round(session_load_q, 4),
+        session_load_q=round(session_load_q, 4) if session_load_q is not None else None,
         session_consistent=session_consistent,
-        servers_before_sla_fit=servers_before_sla_fit,
-        sla_fit_status=sla_fit_status,
-        sizing_status=(
-            "incomplete_data"
-            if incomplete
-            else "input_inconsistent"
-            if not session_consistent
-            else "sla_unreachable"
-            if sla_fit_status == "unreachable"
-            else "ok"
-        ),
+        sizing_status=_primary_status(incomplete, status_flags),
         sla_recommendations=sla_recommendations,
         missing_inputs=missing_inputs,
         sla_check_blocked=sla_check_blocked,

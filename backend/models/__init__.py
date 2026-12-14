@@ -9,6 +9,7 @@ Structure:
 
 from .sizing import (
     SizingInput,
+    BatchState,
     SizingOutput,
     OCRDocClass,
     OCRSizingInput,
@@ -30,6 +31,7 @@ from .llm import LLMInfo, LLMListResponse
 __all__ = [
     # Sizing models
     "SizingInput",
+    "BatchState",
     "SizingOutput",
     "OCRDocClass",
     "OCRSizingInput",

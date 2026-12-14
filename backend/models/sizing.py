@@ -257,8 +257,21 @@ class SizingInput(BaseModel):
         default=None,
         description="GPU interconnect (informational, Appendix Г.7). "
         "Значения: 'nvlink', 'nvlink_sxm', 'pcie4', 'pcie5', 'infiniband', "
-        "'roce'. Используется только для документирования конфигурации; "
-        "для влияния на расчёт задайте eta_tp напрямую.",
+        "'roce'. Выбирает колонку таблицы η_TP^bw (масштабирование пропускной способности памяти "
+        "на GPU экземпляра): значения 'pcie*' — PCIe, иначе (в том числе если не задан) — NVLink. "
+        "На compute-коэффициент eta_tp не влияет.",
+    )
+    eta_tp_bw: Optional[confloat(gt=0.0, le=1.0)] = Field(
+        default=None,
+        description="η_TP^bw — эффективность масштабирования пропускной способности памяти на GPU "
+        "экземпляра: BW_inst = BW_GPU · GPU_TP · η_TP^bw. Не задан — берётся из таблицы "
+        "по числу GPU экземпляра и типу связи (interconnect); при одном GPU равна 1. "
+        "Значения таблицы — ориентировочные, до калибровки на стенде.",
+    )
+    rho_pf_max: confloat(gt=0.0, lt=1.0) = Field(
+        default=0.85,
+        description="ρ_pf^max — допустимая загрузка prefill экземпляра: предельный батч не превышает "
+        "значения, при котором ρ_pf достигает этого порога. Защищает от очереди на prefill.",
     )
 
     # ── Section Ж (P10): PD-disaggregation (split prefill/decode pools) ──
@@ -384,10 +397,8 @@ class SizingInput(BaseModel):
     )
     sla_fit_servers: bool = Field(
         default=True,
-        description="§8: при невыполнении SLA увеличивать число серверов (снижая BS_real) до выполнения SLA "
-        "при самосогласованной нагрузке или до BS_real = 1 (§7.3). Excel-отчёт считает §6.4 без подбора; "
-        "итог API после подбора выводится в отчёт отдельным листом «Итог API». При выключенном подборе и "
-        "непройденном SLA — sla_fit_status = disabled.",
+        description="Устарел и игнорируется: SLA учитывается всегда через предельный батч экземпляра "
+        "(число серверов подбирается без перебора). Поле оставлено для совместимости запросов.",
     )
     parallel_branches_P: conint(ge=1) = Field(
         default=1,
@@ -512,6 +523,37 @@ class SizingInput(BaseModel):
     )
 
 
+class BatchState(BaseModel):
+    """Состояние экземпляра при итоговом числе серверов (расчётное или номинальное)."""
+
+    load_label: str = Field(..., description="calc (с запасом K_SLA) | nom (номинальная нагрузка)")
+    is_upper_bound: bool = Field(
+        default=False,
+        description="True — значения даны как верхние границы при b = ⌊b_lim⌋: число серверов "
+        "определено ограничением Servers_cap, рабочий батч не искался.",
+    )
+    bs_real: float = Field(..., description="Рабочий батч b (или его верхняя граница)")
+    calls_in_work: Optional[float] = Field(
+        default=None,
+        description="Вызовов в работе одновременно (b + 1); для верхней границы — не более ⌊b_lim⌋ + 1.",
+    )
+    th_pf: float = Field(..., description="Th_pf(b), токенов/с")
+    th_dec: float = Field(..., description="Th_dec(b+1) на вызов, токенов/с")
+    cmodel: float = Field(..., description="C(b) = b/W(b), вызовов/с на экземпляр")
+    rho_pf: float = Field(..., description="ρ_pf(b)")
+    t_wait_pf: Optional[float] = Field(default=None, description="Ожидание начала prefill, с")
+    ttft: Optional[float] = Field(default=None, description="TTFT(b), с")
+    e2e_load: Optional[float] = Field(default=None, description="e2eLatency_load(b) на вызов, с")
+    e2e_request: Optional[float] = Field(
+        default=None, description="K_calls·e2e_load + t_tools — задержка запроса, с"
+    )
+    q: Optional[float] = Field(
+        default=None,
+        description="q — доля цикла сессии под запросом. None — не применяется (async)",
+    )
+    note: Optional[str] = Field(default=None, description="Пояснение к состоянию")
+
+
 class SizingOutput(BaseModel):
     """Результат расчета серверов (Методика v2)"""
 
@@ -610,27 +652,16 @@ class SizingOutput(BaseModel):
         description="True если все MoE-поля заданы (params_dense, params_moe, n_experts, k_experts) "
         "и применена формула P_effective(BS_real). False для dense / неполной MoE-конфигурации.",
     )
-    BS_real: Optional[int] = Field(
+    BS_real: Optional[float] = Field(
         default=None,
-        description="Реальный размер батча на экземпляр модели при сошедшемся числе "
-        "серверов (§6.2/§6.4). BS_real = min(BS_max, ⌈Ssim/(Ncount·Servers)⌉).",
-    )
-    iteration_count: Optional[int] = Field(
-        default=None,
-        description="Число итераций фиксированной точки (§6.4). Максимум 20.",
-    )
-    iteration_status: Optional[str] = Field(
-        default=None,
-        description="Статус итераций §6.4: converged | oscillating | not_converged.",
-    )
-    servers_trajectory: Optional[List[int]] = Field(
-        default=None,
-        description="Последовательность Servers^(k) итераций §6.4, начиная с Servers_mem.",
+        description="Рабочий батч на экземпляр в расчётном состоянии: среднее число других вызовов "
+        "в работе, которые застаёт новый вызов (b). BS_real = min{b ≥ 0 : C(b) ≥ λ_inst}. "
+        "None, если расчёт по вычислениям не выполнен или состояние не публикуется.",
     )
     rho_pf: Optional[float] = Field(
         default=None,
-        description="Загрузка prefill ρ_pf = C_model·SL_pf_eff/Th_pf (§6.2). "
-        "> 1 — prefill-запросы стоят в очереди, C_model завышен (диагностика).",
+        description="Загрузка prefill ρ_pf(b) = b·(SL_pf_eff/Th_pf)/W в расчётном состоянии. "
+        "Не превышает ρ_pf^max на предельном батче.",
     )
     d_attn_prefill: Optional[float] = Field(
         default=None, description="Ширина attention-члена в prefill d_attn^pf (§6.1)"
@@ -696,7 +727,11 @@ class SizingOutput(BaseModel):
     )
     Cmodel_rps: float = Field(..., description="Запросов/сек на 1 экземпляр модели (Cmodel)")
     th_server_comp: float = Field(..., description="Пропускная способность сервера (req/sec)")
-    servers_by_compute: int = Field(..., description="Серверов по вычислениям (Servers_comp)")
+    servers_by_compute: Optional[int] = Field(
+        default=None,
+        description="Серверов по вычислениям (Servers_comp). None — не рассчитано: вход противоречив "
+        "либо при асинхронном ожидании предельный батч равен нулю.",
+    )
 
     # ── Section Ж (P10): PD-disaggregation outputs ──
     pd_disagg_used: Optional[bool] = Field(
@@ -806,17 +841,81 @@ class SizingOutput(BaseModel):
         description="q ≤ 1 в итоговом состоянии (§6.4); при wait_mode = async — не проверяется (True)",
     )
     wait_mode: Optional[str] = Field(None, description="sync | async (§7.3)")
-    servers_before_sla_fit: Optional[int] = Field(
-        None, description="S* итерации §6.4 до подбора под SLA (§8)"
-    )
-    sla_fit_status: Optional[str] = Field(
-        None, description="Подбор под SLA (§8): not_required | fitted | unreachable | disabled"
-    )
     sizing_status: Optional[str] = Field(
         None,
-        description="ok | incomplete_data (нет физического входа, например BW_GPU — «неполные данные, "
-        "не для бюджета») | input_inconsistent (q > 1) | sla_unreachable — статус результата для "
-        "бюджета (AI-MET-04.02 п. 6.1.1)",
+        description="Главный статус результата. ok | incomplete_data (нет физического входа, например "
+        "BW_GPU — «неполные данные, не для бюджета») | input_inconsistent (частота запросов недостижима "
+        "для последовательной сессии, R > R_max) | low_instance_memory (b_mem ≤ 0) | sla_unreachable "
+        "(SLA не достигается добавлением серверов) | frequency_margin_unreachable (запас по частоте "
+        "недостижим) | result_sensitive (результат чувствителен к входам, δ < 0,1). Все применимые "
+        "статусы — в status_flags.",
+    )
+    status_flags: List[str] = Field(
+        default_factory=list,
+        description="Все применимые статусы расчёта по вычислениям (см. sizing_status); совместимые "
+        "статусы публикуются вместе. Пусто — расчёт без замечаний.",
+    )
+    b_lim: Optional[float] = Field(
+        default=None,
+        description="Предельный батч b_lim = min(b_mem, b_pf, b_q, b_SLA): наибольшее среднее число "
+        "других вызовов в работе, при котором экземпляр укладывается во все ограничения.",
+    )
+    b_lim_constraint: Optional[str] = Field(
+        default=None,
+        description="Какое ограничение задаёт b_lim: memory | prefill | session_rate | sla.",
+    )
+    batch_limits: Optional[Dict[str, Optional[float]]] = Field(
+        default=None,
+        description="Значения четырёх ограничений батча: memory (b_mem), prefill (b_pf), "
+        "session_rate (b_q, только sync), sla (b_SLA). None — ограничение не применяется или снято.",
+    )
+    delta: Optional[float] = Field(
+        default=None,
+        description="Запас δ до ограничения, задающего b_lim (session_rate или sla): относительная "
+        "разница между пределом и значением при b = 0. При δ < 0,1 результат чувствителен к входам.",
+    )
+    servers_unconstrained: Optional[int] = Field(
+        default=None,
+        description="Справочно: число серверов по вычислениям без ограничения, задающего b_lim "
+        "(публикуется при статусе result_sensitive).",
+    )
+    servers_cap: Optional[int] = Field(
+        default=None,
+        description="Servers_cap = ⌈S_sim·P_par/(N_TP·(⌊b_lim⌋+1))⌉ — верхняя граница числа серверов "
+        "при синхронном ожидании (сессии последовательны). None при асинхронном.",
+    )
+    r_max: Optional[float] = Field(
+        default=None,
+        description="R_max = 1/(K_calls·e2eLatency(0) + t_tools) — наибольшая достижимая частота запросов "
+        "сессии; публикуется при статусе input_inconsistent.",
+    )
+    eta_tp_bw_used: Optional[float] = Field(
+        default=None,
+        description="η_TP^bw, использованная в BW_inst = BW_GPU·GPU_TP·η_TP^bw (таблица по числу GPU "
+        "экземпляра и связи либо входной eta_tp_bw).",
+    )
+    bw_inst_gbs_used: Optional[float] = Field(
+        default=None, description="BW_inst — пропускная способность памяти экземпляра (GB/s)"
+    )
+    k_kv_used: Optional[float] = Field(
+        default=None,
+        description="k_KV — кратность чтения KV при репликации голов: GPU_TP/min(GPU_TP, N_kv); "
+        "для MLA равна GPU_TP.",
+    )
+    rho_pf_max_used: Optional[float] = Field(default=None, description="Использованное ρ_pf^max")
+    eta_tp_bw_sensitivity: Optional[Dict[str, Optional[int]]] = Field(
+        default=None,
+        description="Справочно: servers_final при η_TP^bw − 0,1 и + 0,1 (ключи minus / plus), пока "
+        "значения таблицы не откалиброваны. Публикуется, если число серверов определяет ограничение "
+        "по частоте сессии или SLA.",
+    )
+    state_calc: Optional[BatchState] = Field(
+        default=None,
+        description="Расчётное состояние: нагрузка Λ_K с запасом K_SLA (по нему проверяется SLA).",
+    )
+    state_nom: Optional[BatchState] = Field(
+        default=None,
+        description="Номинальное состояние: нагрузка Λ без запаса K_SLA.",
     )
     missing_inputs: List[str] = Field(
         default_factory=list,
