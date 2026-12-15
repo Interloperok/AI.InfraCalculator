@@ -1,25 +1,13 @@
-"""Bring reportTemplate.xlsx in line with methodology 1.7 and the API.
+"""Bring reportTemplate.xlsx in line with the API.
 
-One-shot, reviewable migration of the Excel template (the workbook itself is
-binary, so the formulas live here). Run from the backend directory::
+The workbook is binary, so the formulas live here. Run from ``backend``::
 
     python scripts/patch_report_template.py            # patch in place
-    python scripts/patch_report_template.py --check    # exit 1 if not patched
+    python scripts/patch_report_template.py --check    # exit 1 if not current
 
-What changes (methodology section in brackets):
-
-* Inputs: h_reason input; block 2.3 with effective workload values
-  (K_calls, m, SP_eff/Prp_eff/A_eff, MRT_hist, SL_pf^raw, R_eff, d_attn^pf,
-  d_attn^dec, window check); SL_pf/T_dec/TS formulas of §2.2.
-* Reference: generated from the API catalogs (services/report_reference.py).
-* Iterations (new sheet): §6.4 steps 1–4, 20 iterations, one state per row,
-  convergence status, final state S*, BS=1 state, override state.
-* Sizing: d_attn instead of H (§6.1), Th_dec without K_batch, single final
-  state for throughput/TTFT/e2e (§6.4–§7), TTFT(1) informational, SLA n/a
-  without a target, quotas with K_calls (§9).
-* Calibration: η_pf / η_dec without BS, d_attn, MLA-aware M_KV, O_fixed in
-  GiB, bottleneck check from two decode runs (Appendix Е).
-* Summary / Agentic: labels and checks follow the new single state.
+The sizing sheet follows the limit batch: W(b), C(b), b_lim and servers from
+S_sim · P_par. Calibration divides by the instance bandwidth and includes k_KV;
+both decode fits return η_mem for the calculator's η_mem field.
 """
 
 from __future__ import annotations
@@ -38,6 +26,14 @@ sys.path.insert(0, str(BACKEND))
 
 from services.gpu_catalog_service import load_gpu_catalog  # noqa: E402
 from services.llm_catalog_service import load_llm_catalog  # noqa: E402
+from scripts.batch_template import (  # noqa: E402
+    add_batch_inputs,
+    is_batch_model,
+    patch_batch,
+    patch_calibration_batch,
+    patch_sizing_batch,
+    patch_summary_batch,
+)
 from services.report_reference import (  # noqa: E402
     GPU_ROWS,
     MODEL_ROWS,
@@ -586,20 +582,31 @@ def patch_summary(wb) -> None:
             ws.cell(row, 1).value = label.replace("(10)", "(S*)")
 
 
-def is_patched(wb) -> bool:
+def _legacy_marker(wb) -> bool:
     sheet, cell = MARKER_CELL
     value = wb[sheet][cell].value
     return isinstance(value, str) and value.startswith(MARKER)
 
 
+def is_patched(wb) -> bool:
+    """True when the workbook uses the limit batch and the current calibration."""
+    return _legacy_marker(wb) and is_batch_model(wb)
+
+
 def patch(wb) -> None:
-    patch_reference(wb)
-    patch_inputs(wb)
-    patch_agentic(wb)
-    patch_iterations(wb)
-    patch_sizing(wb)
-    patch_calibration(wb)
-    patch_summary(wb)
+    if not _legacy_marker(wb):
+        patch_reference(wb)
+        patch_inputs(wb)
+        patch_agentic(wb)
+        patch_iterations(wb)
+        patch_sizing(wb)
+        patch_calibration(wb)
+        patch_summary(wb)
+    add_batch_inputs(wb)
+    patch_batch(wb)
+    patch_sizing_batch(wb)
+    patch_calibration_batch(wb)
+    patch_summary_batch(wb)
 
 
 def main() -> int:
@@ -607,12 +614,13 @@ def main() -> int:
     parser.add_argument("--template", type=Path, default=TEMPLATE)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
     wb = openpyxl.load_workbook(args.template)
     if args.check:
         return 0 if is_patched(wb) else 1
-    if is_patched(wb):
+    if is_patched(wb) and not args.force:
         print(f"{args.template} already patched")
         return 0
     patch(wb)

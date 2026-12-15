@@ -150,6 +150,7 @@ class ReportGenerator:
         ws["D29"] = inp.gpus_per_server
         ws["D30"] = inp.kavail
         ws["D31"] = inp.tp_multiplier_Z
+        ws["D33"] = inp.parallel_branches_P
 
         # ── Model (Section 3) ──
         self._select_model(wb, inp)
@@ -181,6 +182,13 @@ class ReportGenerator:
         ws["D76"] = inp.sla_reserve_KSLA
         ws["D77"] = inp.ttft_sla if inp.ttft_sla else 0
         ws["D78"] = inp.e2e_latency_sla if inp.e2e_latency_sla else 0
+        ws["D93"] = inp.rho_pf_max
+        ws["D94"] = inp.eta_tp_bw
+        ws["D95"] = inp.interconnect
+        ws["D96"] = inp.wait_mode
+        ws["D97"] = inp.t_tools_request
+        ws["D98"] = inp.e2e_sla_scope
+        ws["D99"] = 1 if inp.eta_tp is not None else 0
 
         # ── Agentic / RAG / tool-use (Appendix В) ──
         # The sheet has one SP_tools slot; the backend folds static RAG
@@ -282,10 +290,10 @@ class ReportGenerator:
 
     @staticmethod
     def _write_api_result(wb: openpyxl.Workbook, inp: SizingInput) -> None:
-        """Лист «Итог API»: итог расчёта по предельному батчу экземпляра.
+        """Лист «Итог API»: тот же предельный батч, что считают формулы книги.
 
-        Формулы листов Sizing/Iterations считают число серверов итерацией без предельного
-        батча и проверяют SLA одного вызова. Итог для бюджета — значения этого листа.
+        Формулы листа Sizing повторяют расчёт сервиса. Этот лист фиксирует итог
+        сервиса рядом с формулами, включая статусы и пояснения.
         """
         from services.sizing_service import MISSING_INPUT_LABELS, run_sizing
 
@@ -305,8 +313,7 @@ class ReportGenerator:
         rows = [
             ("Итог расчёта по предельному батчу — используется для бюджета", None, None),
             (
-                "Формулы листов Sizing и Iterations считают число серверов итерацией без предельного "
-                "батча и проверяют SLA одного вызова; при расхождении действует этот лист.",
+                "Лист Sizing считает тот же предельный батч. Здесь — итог сервиса, статусы и пояснения.",
                 None,
                 None,
             ),
