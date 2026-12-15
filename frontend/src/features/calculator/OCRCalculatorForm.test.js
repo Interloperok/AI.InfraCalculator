@@ -81,4 +81,14 @@ describe("OCRCalculatorForm", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByText(/Number of OCR CPU cores/i)).toBeInTheDocument();
   });
+
+  it("submits the OCR defaults: η_OCR 0.78 and T_handoff 0.02 s", () => {
+    // before: η_OCR 0.85, T_handoff 0
+    const onSubmit = jest.fn();
+    render(<OCRCalculatorForm onSubmit={onSubmit} loading={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /Calculate OCR \+ LLM Sizing/i }));
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted.eta_ocr).toBe(0.78);
+    expect(submitted.t_handoff).toBe(0.02);
+  });
 });

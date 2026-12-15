@@ -20,6 +20,8 @@ This directory contains the current project documentation set.
 - `docs/mig-feasibility.md` — NVIDIA MIG profile catalog, sizing constraints, and two-phase rollout (frontend hint → backend MIG-aware sizing).
 - `docs/adr/0001-toolchain-standardization.md` — ADR for Python 3.14 + uv + pyproject standard.
 - `docs/baseline-inventory.md` — baseline repository inventory before refactoring.
+- `docs/ROADMAP.md` — planned calculator features (section «Запланировано»).
+- `docs/reviews/2026-12-sizing-decisions.md` — decision → calculator change (PR) → status.
 
 ## Quick references
 

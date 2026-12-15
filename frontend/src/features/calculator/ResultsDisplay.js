@@ -26,6 +26,14 @@ import { useT } from "../../contexts/I18nContext";
 import MigHintBadge from "./MigHintBadge";
 
 // ── Helpers ────────────────────────────────────────────────────────────
+// Statuses shown as a warning (amber) rather than an error (red).
+const SOFT_STATUSES = new Set([
+  "incomplete_data",
+  "frequency_margin_unreachable",
+  "result_sensitive",
+  "low_instance_memory",
+]);
+
 // Number formatter — compact form for large counts (16.8K, 2.3M …).
 const fmt = (v, digits = 2) => {
   if (v === undefined || v === null || isNaN(v)) return "0";
@@ -53,6 +61,15 @@ const fmtThroughput = (v) => {
 // Simple {token} interpolator for i18n strings with placeholders.
 const interp = (s, vars) =>
   s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ""));
+
+// one point of the MRT sensitivity note; a non-ok status is shown
+// next to the number (sla_unreachable reports servers before the SLA fit).
+const sensitivityPoint = (results, key, t) => {
+  const servers = results.mrt_sensitivity?.[key];
+  if (servers === undefined) return "—";
+  const status = results.mrt_sensitivity_status?.[key];
+  return status && status !== "ok" ? `${servers} (${t(`results.mrt.status.${status}`)})` : servers;
+};
 
 // ── Tiny presentational sub-components ─────────────────────────────────
 
@@ -221,6 +238,14 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
     results.peak_tpm != null ||
     results.peak_tpm_input != null ||
     results.max_parallel_requests != null;
+  // no SLA target → state it instead of an empty notifications block.
+  const slaNotSet = results.ttft_sla_target == null && results.e2e_latency_sla_target == null;
+  const calibrationOverrides = results.calibration_overrides || [];
+  const defaultFields = results.methodology_default_fields || [];
+  const showAssumptions =
+    results.peak_user_rpm != null ||
+    results.eta_tp_note != null ||
+    results.calibration_profile_used != null;
 
   return (
     <div className="gap-5 flex flex-col flex-1">
@@ -244,6 +269,58 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
           >
             <X className="h-4 w-4" strokeWidth={2.25} />
           </button>
+        </div>
+      )}
+
+      {/* ── Sizing status: non-ok statuses + input assumptions ── */}
+      {results.sizing_status && results.sizing_status !== "ok" && (
+        <div
+          data-testid="sizing-status-banner"
+          className={`rounded-lg px-3 py-2.5 border flex items-start gap-2 ${
+            SOFT_STATUSES.has(results.sizing_status)
+              ? "bg-warning-soft border-warning/30 text-warning"
+              : "bg-danger-soft border-danger/30 text-danger"
+          }`}
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2.25} />
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold">{t(`results.status.${results.sizing_status}`)}</p>
+            <p className="opacity-90">
+              {interp(t(`results.status.${results.sizing_status}.detail`), {
+                fields: (results.missing_inputs || [])
+                  .map((code) => {
+                    const key = `results.missingInput.${code}`;
+                    const label = t(key);
+                    return label === key ? code : label;
+                  })
+                  .join(", "),
+                delta: fmt(results.delta, 2),
+              })}
+            </p>
+            {(results.status_flags || [])
+              .filter((flag) => flag !== results.sizing_status)
+              .map((flag) => (
+                <p key={flag} data-testid="sizing-status-extra" className="opacity-90 mt-1">
+                  {t(`results.status.${flag}`)}
+                </p>
+              ))}
+          </div>
+        </div>
+      )}
+      {results.input_warnings?.length > 0 && (
+        <div
+          data-testid="input-warnings"
+          className="rounded-lg px-3 py-2.5 border border-border bg-elevated text-sm text-fg"
+        >
+          <p className="font-semibold mb-1 flex items-center gap-1.5">
+            <Info className="h-3.5 w-3.5 text-muted" strokeWidth={2.25} />
+            {t("results.status.warnings")}
+          </p>
+          <ul className="list-disc pl-5 space-y-0.5 text-muted">
+            {results.input_warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -319,7 +396,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
           className="result-tile bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl p-4 sm:p-6 text-white shadow-lg flex flex-col sm:min-h-[170px] overflow-hidden"
           title={interp(t("results.infrastructure.maxMemComp"), {
             mem: results.servers_by_memory || 0,
-            comp: results.servers_by_compute || 0,
+            comp: results.servers_by_compute ?? "—",
           })}
         >
           <MetricLabel tooltip={t("results.infrastructure.tooltip")} tooltipAlign="left" onColor>
@@ -419,6 +496,26 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       </div>
 
+      {/* ── Reasoning tokens: source + sensitivity ───────── */}
+      {results.mrt_note && results.mrt_source && results.mrt_source !== "off" && (
+        <div
+          data-testid="mrt-note"
+          className="rounded-lg px-3 py-2.5 border border-border bg-elevated text-sm text-fg"
+        >
+          <p className="font-semibold">{t("results.mrt.title")}</p>
+          <p className="text-muted">{results.mrt_note}</p>
+          {results.mrt_sensitivity && (
+            <p className="text-muted mt-1" data-testid="mrt-sensitivity">
+              {interp(t("results.mrt.sensitivity"), {
+                s25: sensitivityPoint(results, "25", t),
+                s50: sensitivityPoint(results, "50", t),
+                s100: sensitivityPoint(results, "100", t),
+              })}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* ── Gateway Quotas ───────────────────────────────────────────── */}
       {showGateway && (
         <div className="bg-surface border border-border rounded-xl p-4 sm:p-5 shadow-card">
@@ -469,6 +566,92 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       )}
 
+      {/* ── Assumptions ──────────────────────── */}
+      {showAssumptions && (
+        <div
+          className="bg-surface border border-border rounded-xl p-4 sm:p-5 shadow-card"
+          data-testid="assumptions"
+        >
+          <h3 className="text-lg font-semibold text-fg flex items-center gap-2 mb-3">
+            <Info className="h-4 w-4 text-muted" strokeWidth={2.25} />
+            {t("results.assumptions.title")}
+          </h3>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+            {results.peak_user_rpm != null && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.userRpm")}</dt>
+                <dd className="font-semibold text-fg">{fmt(results.peak_user_rpm, 0)}</dd>
+              </div>
+            )}
+            {results.peak_rpm != null && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.llmRpm")}</dt>
+                <dd className="font-semibold text-fg">
+                  {fmt(results.peak_rpm, 0)}
+                  <span className="block text-xs font-normal text-muted">
+                    {t("results.assumptions.rpmNote")}
+                  </span>
+                </dd>
+              </div>
+            )}
+            {results.BS_real != null && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.bsReal")}</dt>
+                <dd className="font-semibold text-fg">
+                  {fmt(results.BS_real, 2)}
+                  <span className="block text-xs font-normal text-muted">
+                    {t("results.assumptions.bsRealNote")}
+                  </span>
+                </dd>
+              </div>
+            )}
+            {results.eta_tp_note && (
+              <div>
+                <dt className="text-muted">{t("results.assumptions.etaTp")}</dt>
+                <dd className="text-fg">{results.eta_tp_note}</dd>
+              </div>
+            )}
+            {results.calibration_profile_used && (
+              <div className="sm:col-span-2">
+                <dt className="text-muted">
+                  {interp(t("results.assumptions.calibration"), {
+                    profile: results.calibration_profile_used,
+                  })}
+                </dt>
+                <dd className="text-fg">
+                  {Object.entries(results.calibration_coefficients || {})
+                    .map(([k, v]) => `${k} ${v}`)
+                    .join(" · ")}
+                  <span className="block text-xs text-muted">
+                    {results.calibration_source}
+                    {calibrationOverrides.length > 0 &&
+                      ` — ${interp(t("results.assumptions.overrides"), {
+                        list: calibrationOverrides.join(", "),
+                      })}`}
+                  </span>
+                </dd>
+              </div>
+            )}
+            {results.methodology_default_fields != null && (
+              <div className="sm:col-span-2">
+                <dt className="text-muted">{t("results.assumptions.defaults")}</dt>
+                <dd className="text-fg">
+                  {defaultFields.length > 0 ? (
+                    <ul className="list-disc pl-5" data-testid="default-fields">
+                      {defaultFields.map((f) => (
+                        <li key={f}>{f}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    t("results.assumptions.noDefaults")
+                  )}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      )}
+
       {/* ── MIG feasibility hint (advisory) ──────────────────────────── */}
       <MigHintBadge
         gpuId={inputData?.gpu_id}
@@ -492,7 +675,16 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
               {t("results.sla.title")}
             </h3>
             <div className="flex items-center gap-2">
-              {results.sla_passed !== true && (
+              {slaNotSet && (
+                <span
+                  data-testid="sla-not-set"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold bg-gray-100 text-gray-700 dark:bg-elevated dark:text-muted"
+                >
+                  <Info className="h-4 w-4" strokeWidth={2.25} />
+                  {t("results.sla.notSet")}
+                </span>
+              )}
+              {results.sla_passed !== true && !slaNotSet && (
                 <div className="relative" ref={slaNotificationsRef}>
                   <button
                     ref={slaBellRef}
@@ -563,6 +755,15 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
                   )}
                 </div>
               )}
+              {results.sla_check_blocked && results.sla_passed == null && (
+                <span
+                  data-testid="sla-blocked-badge"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold bg-gray-100 text-gray-700 dark:bg-elevated dark:text-muted"
+                >
+                  <AlertTriangle className="h-4 w-4" strokeWidth={2.25} />
+                  {t("results.sla.blocked")}
+                </span>
+              )}
               {results.sla_passed != null && (
                 <span
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold ${
@@ -584,6 +785,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
             </div>
           </div>
 
+          {slaNotSet && <p className="text-sm text-muted mb-3">{t("results.sla.notSetDetail")}</p>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* TTFT */}
             <div
@@ -895,10 +1097,64 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
                 <span className="text-sm font-semibold text-fg">
                   {t("results.detailed.serversByCompute")}
                 </span>
-                <span className="text-sm font-semibold tabular-nums text-success">
-                  {results.servers_by_compute || 0}
+                <span
+                  data-testid="servers-by-compute"
+                  className="text-sm font-semibold tabular-nums text-success"
+                >
+                  {results.servers_by_compute ?? "—"}
                 </span>
               </div>
+              {results.b_lim != null && (
+                <div data-testid="batch-limit-block">
+                  <StatRow label={t("results.detailed.bLim")} value={fmt(results.b_lim, 3)} />
+                  {results.b_lim_constraint && (
+                    <StatRow
+                      label={t("results.detailed.bLimConstraint")}
+                      value={t(`results.constraint.${results.b_lim_constraint}`)}
+                    />
+                  )}
+                  {results.delta != null && (
+                    <StatRow label={t("results.detailed.delta")} value={fmt(results.delta, 3)} />
+                  )}
+                  {results.servers_cap != null && (
+                    <StatRow label={t("results.detailed.serversCap")} value={results.servers_cap} />
+                  )}
+                  {results.servers_unconstrained != null && (
+                    <StatRow
+                      label={t("results.detailed.serversUnconstrained")}
+                      value={results.servers_unconstrained}
+                    />
+                  )}
+                  {[
+                    ["calc", results.state_calc],
+                    ["nom", results.state_nom],
+                  ].map(([key, st]) =>
+                    st ? (
+                      <div
+                        key={key}
+                        data-testid={`batch-state-${key}`}
+                        className="mt-2 pt-2 border-t border-border"
+                      >
+                        <p className="text-xs font-semibold text-muted mb-1">
+                          {t(`results.state.${key}`)}
+                          {st.is_upper_bound ? ` (${t("results.state.upperBound")})` : ""}
+                        </p>
+                        <StatRow label={t("results.state.batch")} value={fmt(st.bs_real, 2)} />
+                        <StatRow label={t("results.state.rhoPf")} value={fmt(st.rho_pf, 3)} />
+                        <StatRow label={t("results.state.ttft")} value={`${fmt(st.ttft, 2)} s`} />
+                        <StatRow
+                          label={t("results.state.e2e")}
+                          value={`${fmt(st.e2e_load, 2)} s`}
+                        />
+                        <StatRow
+                          label={t("results.state.q")}
+                          value={st.q == null ? t("results.state.notApplicable") : fmt(st.q, 3)}
+                        />
+                      </div>
+                    ) : null,
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

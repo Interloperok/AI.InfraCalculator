@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import ReactDOM from "react-dom";
 import { getGPUs, getLLMs, probeHuggingFace } from "../../services/api";
-import { useT } from "../../contexts/I18nContext";
+import { useI18n, useT } from "../../contexts/I18nContext";
+import methodologyDefaults from "../../data/methodologyDefaults.json";
 
 // ── Model subtitle from Hugging Face API fields (when description is missing) ──
 const getModelSubtitle = (model) => {
@@ -215,8 +216,9 @@ const SectionTooltip = ({ text }) => {
 };
 
 // ── Agentic / RAG / Tool-use architecture presets (Appendix В.6 / Table В.1) ──
-// Each preset sets the four agentic input fields (k_calls, sp_tools, c_rag_static
-// + c_rag_dynamic, a_tool). Numbers chosen at the typical midpoint of the
+// Each preset sets all agentic input fields (k_calls, sp_tools, c_rag_static
+// + c_rag_dynamic, a_tool, parallel_branches_P) so switching presets never
+// leaves a stale value behind. Numbers chosen at the typical midpoint of the
 // methodology's recommended range. Reasoning_MRT stays in the Token Budget
 // section since it overlaps with non-agentic reasoning workloads.
 const AGENTIC_PRESETS = [
@@ -224,55 +226,119 @@ const AGENTIC_PRESETS = [
     id: "single_turn",
     name: "Single-turn chat",
     description: "1 LLM call per request, no tools, no RAG. Baseline.",
-    data: { k_calls: 1, sp_tools: 0, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 0 },
+    data: {
+      k_calls: 1,
+      sp_tools: 0,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "rag",
     name: "RAG",
     description: "Retrieval-augmented generation: 1-2 calls + ~3K dynamic context per call.",
-    data: { k_calls: 2, sp_tools: 100, c_rag_static: 0, c_rag_dynamic: 3000, a_tool: 0 },
+    data: {
+      k_calls: 2,
+      sp_tools: 100,
+      c_rag_static: 0,
+      c_rag_dynamic: 3000,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "agentic_rag",
     name: "Agentic RAG",
     description: "LLM picks search queries: 3 calls × ~3K context.",
-    data: { k_calls: 3, sp_tools: 100, c_rag_static: 0, c_rag_dynamic: 3000, a_tool: 0 },
+    data: {
+      k_calls: 3,
+      sp_tools: 100,
+      c_rag_static: 0,
+      c_rag_dynamic: 3000,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "cot_sc",
     name: "CoT-SC (self-consistency)",
-    description: "Chain-of-thought with 5 sample paths, majority vote.",
-    data: { k_calls: 5, sp_tools: 0, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 0 },
+    description:
+      "5 parallel chain-of-thought paths (P_par = 5, Appendix В.4.3), vote outside the LLM. If the vote is an LLM call, add one sequential call: K_calls = 2.",
+    data: {
+      k_calls: 1,
+      sp_tools: 0,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 0,
+      parallel_branches_P: 5,
+    },
   },
   {
     id: "self_refine",
     name: "Self-Refine",
     description: "5-7 iterative refinement calls (critique + revise loop).",
-    data: { k_calls: 6, sp_tools: 0, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 0 },
+    data: {
+      k_calls: 6,
+      sp_tools: 0,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 0,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "function_calling",
     name: "Function calling",
     description: "2-3 calls with tool definitions + tool_call responses.",
-    data: { k_calls: 3, sp_tools: 400, c_rag_static: 0, c_rag_dynamic: 0, a_tool: 150 },
+    data: {
+      k_calls: 3,
+      sp_tools: 400,
+      c_rag_static: 0,
+      c_rag_dynamic: 0,
+      a_tool: 150,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "react_agent",
     name: "ReAct agent",
     description: "Thought→Action→Observation loop: 5 calls, ~1K tools, ~2K RAG.",
-    data: { k_calls: 5, sp_tools: 1000, c_rag_static: 0, c_rag_dynamic: 2000, a_tool: 150 },
+    data: {
+      k_calls: 5,
+      sp_tools: 1000,
+      c_rag_static: 0,
+      c_rag_dynamic: 2000,
+      a_tool: 150,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "multi_agent",
     name: "Multi-agent system",
     description: "CrewAI / LangGraph: 10 calls between specialized agents.",
-    data: { k_calls: 10, sp_tools: 1500, c_rag_static: 0, c_rag_dynamic: 3000, a_tool: 150 },
+    data: {
+      k_calls: 10,
+      sp_tools: 1500,
+      c_rag_static: 0,
+      c_rag_dynamic: 3000,
+      a_tool: 150,
+      parallel_branches_P: 1,
+    },
   },
   {
     id: "coding_agent",
     name: "Coding agent",
     description: "10 calls with rich tool defs and large code context (Cursor / Aider style).",
-    data: { k_calls: 10, sp_tools: 2000, c_rag_static: 0, c_rag_dynamic: 6000, a_tool: 350 },
+    data: {
+      k_calls: 10,
+      sp_tools: 2000,
+      c_rag_static: 0,
+      c_rag_dynamic: 6000,
+      a_tool: 350,
+      parallel_branches_P: 1,
+    },
   },
 ];
 
@@ -302,6 +368,7 @@ const PRESETS = [
       full_name: "NVIDIA A100 80GB PCIe",
       memory_gb: 80,
       tflops: 312,
+      memory_bandwidth_gbs: 1935,
       tdp_watts: "300 W",
       cores: 6912,
     },
@@ -335,6 +402,7 @@ const PRESETS = [
       tp_multiplier_Z: 4,
       saturation_coeff_C: 10.0,
       gpu_flops_Fcount: 312,
+      bw_gpu_gbs: 1935,
       eta_prefill: 0.2,
       eta_decode: 0.15,
       th_prefill_empir: null,
@@ -367,6 +435,7 @@ const PRESETS = [
       full_name: "NVIDIA A100 80GB PCIe",
       memory_gb: 80,
       tflops: 312,
+      memory_bandwidth_gbs: 1935,
       tdp_watts: "300 W",
       cores: 6912,
     },
@@ -380,7 +449,8 @@ const PRESETS = [
       sessions_per_user_J: 1,
       system_prompt_tokens_SP: 1000,
       user_prompt_tokens_Prp: 200,
-      reasoning_tokens_MRT: 4096,
+      reasoning_tokens_MRT: 0,
+      reasoning_enabled: false,
       answer_tokens_A: 400,
       dialog_turns: 5,
       params_billions: 7,
@@ -400,6 +470,7 @@ const PRESETS = [
       tp_multiplier_Z: 1,
       saturation_coeff_C: 8.0,
       gpu_flops_Fcount: 312,
+      bw_gpu_gbs: 1935,
       eta_prefill: 0.2,
       eta_decode: 0.15,
       th_prefill_empir: null,
@@ -438,6 +509,7 @@ const PRESETS = [
       full_name: "NVIDIA H100 80GB PCIe",
       memory_gb: 80,
       tflops: 756,
+      memory_bandwidth_gbs: 2039,
       tdp_watts: "350 W",
       cores: 16896,
     },
@@ -451,7 +523,8 @@ const PRESETS = [
       sessions_per_user_J: 1,
       system_prompt_tokens_SP: 1000,
       user_prompt_tokens_Prp: 200,
-      reasoning_tokens_MRT: 4096,
+      reasoning_tokens_MRT: 0,
+      reasoning_enabled: false,
       answer_tokens_A: 400,
       dialog_turns: 5,
       params_billions: 70,
@@ -471,6 +544,7 @@ const PRESETS = [
       tp_multiplier_Z: 2,
       saturation_coeff_C: 8.0,
       gpu_flops_Fcount: 756,
+      bw_gpu_gbs: 2039,
       eta_prefill: 0.2,
       eta_decode: 0.15,
       th_prefill_empir: null,
@@ -614,6 +688,30 @@ export const parseSafetensorsParamsBillions = (safetensors) => {
   return billions > 0 ? billions : null;
 };
 
+// MRT used by the backend — measured average, else 50 % of the limit
+// (assumption), 0 when reasoning is off.
+export const effectiveMrt = (data) => {
+  if (!data.reasoning_enabled) return 0;
+  if (data.reasoning_measured_tokens > 0) return data.reasoning_measured_tokens;
+  return data.reasoning_limit_tokens > 0 ? 0.5 * data.reasoning_limit_tokens : 0;
+};
+
+const mrtNote = (data, t, locale) => {
+  const fmt = (v) => Number(v).toLocaleString(locale === "ru" ? "ru-RU" : "en-US");
+  if (!data.reasoning_enabled) return t("form.reasoning.noteOff");
+  if (data.reasoning_measured_tokens > 0) {
+    return t("form.reasoning.noteMeasured").replace("{mrt}", fmt(data.reasoning_measured_tokens));
+  }
+  if (data.reasoning_limit_tokens > 0) {
+    return t("form.reasoning.noteAssumed")
+      .replace("{mrt}", fmt(0.5 * data.reasoning_limit_tokens))
+      .replace("{limit}", fmt(data.reasoning_limit_tokens));
+  }
+  return t("form.reasoning.noteNeedLimit");
+};
+
+const DENSE_CALIBRATION = methodologyDefaults.profiles.dense.values;
+
 const INITIAL_FORM_DATA = {
   // Users & behavior (Section 2.1)
   internal_users: 100,
@@ -627,7 +725,11 @@ const INITIAL_FORM_DATA = {
   // Tokens (Section 2.2)
   system_prompt_tokens_SP: 1000,
   user_prompt_tokens_Prp: 200,
-  reasoning_tokens_MRT: 4096,
+  reasoning_tokens_MRT: 0,
+  // reasoning off by default; on → limit (+ optional measured average).
+  reasoning_enabled: false,
+  reasoning_limit_tokens: null,
+  reasoning_measured_tokens: null,
   answer_tokens_A: 400,
   dialog_turns: 5,
 
@@ -639,7 +741,10 @@ const INITIAL_FORM_DATA = {
   c_rag_static: 0,
   c_rag_dynamic: 0,
   a_tool: 0,
-  // Prefix-cache hit fraction (§3.1 H-5). 0.3 = conservative default for
+  // P_par — parallel branches of one request (Appendix В.4.3), e.g. CoT-SC
+  // sample paths. Each branch counts as a session; K_calls is sequential only.
+  parallel_branches_P: 1,
+  // Prefix-cache hit fraction (§3.1). 0.3 = conservative default for
   // vLLM/SGLang automatic prefix caching (system prompt + tool defs reuse).
   // Adjust higher (0.5–0.8) for stable agent system prompts, lower (0.1) for
   // RAG with highly variable contexts.
@@ -655,7 +760,9 @@ const INITIAL_FORM_DATA = {
   hidden_size_H: 4096,
 
   // KV-cache (Section 3.2)
-  num_kv_heads: 32,
+  // no silent default — filled from the model's config.json /
+  // curated catalog, otherwise the user must enter it (validated on submit).
+  num_kv_heads: null,
   num_attention_heads: 32,
   head_dim: null, // null → backend computes H/N_attn fallback; non-null → universal head_dim formula
   bytes_per_kv_state: 2,
@@ -668,18 +775,24 @@ const INITIAL_FORM_DATA = {
   gpus_per_server: 8,
   kavail: 0.9,
   tp_multiplier_Z: 1,
-  saturation_coeff_C: 8.0,
+  // calibration comes from the same constants as the API and MCP
+  // (backend core/methodology_constants.py → data/methodologyDefaults.json).
+  saturation_coeff_C: DENSE_CALIBRATION.saturation_coeff_C,
 
   // Compute (Section 6)
   gpu_flops_Fcount: null,
-  eta_prefill: 0.2,
-  eta_decode: 0.15,
+  // BW_GPU is a physical input — filled from the GPU catalog on selection.
+  // Empty in manual mode: the backend marks the result incomplete.
+  bw_gpu_gbs: null,
+  eta_prefill: DENSE_CALIBRATION.eta_prefill,
+  eta_decode: DENSE_CALIBRATION.eta_decode,
   th_prefill_empir: null,
   th_decode_empir: null,
 
   // SLA (Section 6.4)
   rps_per_session_R: 0.02,
   sla_reserve_KSLA: 1.25,
+  sla_reserve_justification: "",
 
   // SLA targets (Section 7)
   ttft_sla: 1,
@@ -702,6 +815,7 @@ const CalculatorForm = ({
   onAppliedConfigConsumed,
 }) => {
   const t = useT();
+  const { locale } = useI18n() || {};
   // Initial form values based on the SizingInput (Methodology v2)
   const [formData, setFormData] = useState(INITIAL_FORM_DATA);
 
@@ -813,6 +927,7 @@ const CalculatorForm = ({
       gpu_mem_gb: gpu.memory_gb,
       gpus_per_server: gpu.recommended_gpus_per_server || 8,
       gpu_flops_Fcount: gpu.tflops ?? prev.gpu_flops_Fcount,
+      bw_gpu_gbs: gpu.memory_bandwidth_gbs ?? null,
     }));
   }, []);
 
@@ -894,6 +1009,7 @@ const CalculatorForm = ({
       "c_rag_static",
       "c_rag_dynamic",
       "a_tool",
+      "parallel_branches_P",
     ];
 
     const parsedValue = parseFloat(value) || 0;
@@ -921,6 +1037,26 @@ const CalculatorForm = ({
       payload.gpu_flops_Fcount === 0
     ) {
       delete payload.gpu_flops_Fcount;
+    }
+    if (!payload.reasoning_enabled) {
+      payload.reasoning_enabled = false;
+      delete payload.reasoning_limit_tokens;
+      delete payload.reasoning_measured_tokens;
+    } else {
+      for (const field of ["reasoning_limit_tokens", "reasoning_measured_tokens"]) {
+        if (!(payload[field] > 0)) delete payload[field];
+      }
+    }
+    payload.reasoning_tokens_MRT = 0;
+    if (payload.bw_gpu_gbs === null || payload.bw_gpu_gbs === "" || payload.bw_gpu_gbs === 0) {
+      delete payload.bw_gpu_gbs;
+    }
+    if (
+      payload.num_kv_heads === null ||
+      payload.num_kv_heads === "" ||
+      payload.num_kv_heads === 0
+    ) {
+      delete payload.num_kv_heads;
     }
     // head_dim=0 / null / "" → drop so backend uses the H/N_attn fallback
     if (payload.head_dim === null || payload.head_dim === "" || payload.head_dim === 0) {
@@ -973,6 +1109,9 @@ const CalculatorForm = ({
     ) {
       delete payload.e2e_latency_sla;
     }
+    if (!payload.sla_reserve_justification || Number(payload.sla_reserve_KSLA) <= 1.25) {
+      delete payload.sla_reserve_justification;
+    }
     return payload;
   };
 
@@ -998,6 +1137,18 @@ const CalculatorForm = ({
     }
     if (payload.params_active !== undefined && payload.params_active > payload.params_billions) {
       setValidationError(t("form.validate.activeExceedsTotal"));
+      return;
+    }
+    if (
+      payload.reasoning_enabled &&
+      payload.reasoning_limit_tokens === undefined &&
+      payload.reasoning_measured_tokens === undefined
+    ) {
+      setValidationError(t("form.validate.reasoningLimit"));
+      return;
+    }
+    if (!(payload.num_kv_heads >= 1) && !(payload.kv_lora_rank > 0)) {
+      setValidationError(t("form.validate.numKvHeads"));
       return;
     }
     onSubmit(payload);
@@ -1386,6 +1537,7 @@ const CalculatorForm = ({
   const AUTO_LOCKED_FIELDS = [
     "gpu_mem_gb",
     "gpu_flops_Fcount",
+    "bw_gpu_gbs",
     "gpus_per_server",
     "tp_multiplier_Z",
     "saturation_coeff_C",
@@ -1939,6 +2091,9 @@ const CalculatorForm = ({
                     className={`block text-[10px] mt-0.5 ${isActive ? "opacity-80" : "text-muted"}`}
                   >
                     k={preset.data.k_calls}
+                    {preset.data.parallel_branches_P > 1
+                      ? `, P_par=${preset.data.parallel_branches_P}`
+                      : ""}
                     {preset.data.sp_tools ? `, tools=${preset.data.sp_tools}` : ""}
                     {preset.data.c_rag_dynamic ? `, rag=${preset.data.c_rag_dynamic}` : ""}
                   </span>
@@ -1959,6 +2114,16 @@ const CalculatorForm = ({
               "Number of LLM calls per user request. 1=single-turn / RAG. 3-10=ReAct, Self-Refine. 6-20=multi-agent. Multiplies request rate (R_eff = R × K_calls).",
             )}
           </div>
+          {renderSliderInput(
+            "parallel_branches_P",
+            "P_par (parallel branches per request)",
+            1,
+            16,
+            1,
+            formData.parallel_branches_P,
+            "",
+            "Independent branches of one request run in parallel (Appendix В.4.3): CoT-SC sample paths, parallel agents. Each branch is counted as a concurrent session (S_sim × P_par). K_calls counts sequential calls only.",
+          )}
           {renderSliderInput(
             "sp_tools",
             "Tool definitions",
@@ -2007,7 +2172,7 @@ const CalculatorForm = ({
             0.05,
             formData.eta_cache,
             "",
-            "Fraction of prefill served from prefix-cache (§3.1 H-5). 0 = no caching. 0.3 = vLLM/SGLang auto prefix-cache default. 0.5–0.8 for stable agent prompts. 0.1–0.3 for RAG with variable context.",
+            "Fraction of prefill served from prefix-cache (§3.1). 0 = no caching. 0.3 = vLLM/SGLang auto prefix-cache default. 0.5–0.8 for stable agent prompts. 0.1–0.3 for RAG with variable context.",
           )}
 
           {/* Effective values preview */}
@@ -2057,7 +2222,7 @@ const CalculatorForm = ({
                       (formData.k_calls || 1) *
                       ((formData.user_prompt_tokens_Prp || 0) +
                         (formData.c_rag_dynamic || 0) +
-                        (formData.reasoning_tokens_MRT || 0) +
+                        effectiveMrt(formData) +
                         (formData.answer_tokens_A || 0) +
                         (formData.a_tool || 0))
                   ).toLocaleString()}
@@ -2171,7 +2336,7 @@ const CalculatorForm = ({
             0.01,
             formData.penetration_internal,
             "",
-            "Fraction of total users who actively use the AI service. 0.1 = 10% adoption.",
+            t("form.hint.adoption"),
           )}
           {renderSliderInput(
             "concurrency_internal",
@@ -2181,7 +2346,7 @@ const CalculatorForm = ({
             0.01,
             formData.concurrency_internal,
             "",
-            "Fraction of active users sending requests at the same time. 0.05 = 5% concurrency.",
+            t("form.hint.concurrency"),
           )}
           {renderSliderInput(
             "sessions_per_user_J",
@@ -2191,7 +2356,7 @@ const CalculatorForm = ({
             1,
             formData.sessions_per_user_J,
             "",
-            "Average number of parallel chat sessions each active user keeps open.",
+            t("form.hint.sessionsJ"),
           )}
         </>,
         expandedSections.users,
@@ -2211,7 +2376,7 @@ const CalculatorForm = ({
             100,
             formData.system_prompt_tokens_SP,
             "tok",
-            "Tokens in the system prompt — instructions and context prepended to every request.",
+            t("form.hint.sp"),
           )}
           {renderSliderInput(
             "user_prompt_tokens_Prp",
@@ -2221,18 +2386,69 @@ const CalculatorForm = ({
             10,
             formData.user_prompt_tokens_Prp,
             "tok",
-            "Average number of tokens in a single user message.",
+            t("form.hint.prp"),
           )}
-          {renderSliderInput(
-            "reasoning_tokens_MRT",
-            "Reasoning Tokens",
-            0,
-            16384,
-            256,
-            formData.reasoning_tokens_MRT,
-            "tok",
-            "Token budget for chain-of-thought / reasoning. Set to 0 if the model does not use reasoning.",
-          )}
+          <div className="mb-6" data-testid="reasoning-toggle">
+            <div className="flex justify-between items-center gap-3 mb-2">
+              <span className="text-sm font-medium text-fg flex items-center min-w-0">
+                <span className="truncate">{t("form.reasoning.label")}</span>
+                <InfoTooltip text={t("form.reasoning.tooltip")} />
+              </span>
+              <div
+                className="inline-flex rounded-lg border border-border bg-elevated p-0.5"
+                role="radiogroup"
+                aria-label={t("form.reasoning.label")}
+              >
+                {[
+                  { on: false, label: t("form.reasoning.off") },
+                  { on: true, label: t("form.reasoning.on") },
+                ].map((opt) => {
+                  const active = Boolean(formData.reasoning_enabled) === opt.on;
+                  return (
+                    <button
+                      key={String(opt.on)}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, reasoning_enabled: opt.on }))
+                      }
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                        active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-xs text-muted" data-testid="reasoning-mrt-note">
+              {mrtNote(formData, t, locale)}
+            </p>
+          </div>
+          {formData.reasoning_enabled &&
+            renderSliderInput(
+              "reasoning_limit_tokens",
+              t("form.reasoning.limit"),
+              0,
+              65536,
+              256,
+              formData.reasoning_limit_tokens || 0,
+              "tok",
+              t("form.reasoning.limitTooltip"),
+            )}
+          {formData.reasoning_enabled &&
+            renderSliderInput(
+              "reasoning_measured_tokens",
+              t("form.reasoning.measured"),
+              0,
+              65536,
+              64,
+              formData.reasoning_measured_tokens || 0,
+              "tok",
+              t("form.reasoning.measuredTooltip"),
+            )}
           {renderSliderInput(
             "answer_tokens_A",
             "Response Length",
@@ -2241,7 +2457,7 @@ const CalculatorForm = ({
             10,
             formData.answer_tokens_A,
             "tok",
-            "Average number of tokens the model generates per response.",
+            t("form.hint.answer"),
           )}
           {renderSliderInput(
             "dialog_turns",
@@ -2251,7 +2467,7 @@ const CalculatorForm = ({
             1,
             formData.dialog_turns,
             "",
-            "Number of user↔model turns in a typical conversation session.",
+            t("form.hint.dialogTurns"),
           )}
         </>,
         expandedSections.tokens,
@@ -2269,9 +2485,9 @@ const CalculatorForm = ({
             1,
             128,
             1,
-            formData.num_kv_heads,
+            formData.num_kv_heads || 0,
             "",
-            "Number of KV-cache heads. For GQA/MQA architectures this is less than attention heads (e.g. 8 for Llama-2 70B).",
+            t("form.numKvHeads.tooltip"),
           )}
           {renderSliderInput(
             "num_attention_heads",
@@ -2342,6 +2558,24 @@ const CalculatorForm = ({
             formData.gpu_flops_Fcount || 0,
             "TFLOPS",
             "Peak half-precision (FP16/BF16) TFLOPS of the selected GPU. Auto-filled from GPU catalog.",
+          )}
+          {renderSliderInput(
+            "bw_gpu_gbs",
+            t("form.bw.label"),
+            0,
+            10000,
+            10,
+            formData.bw_gpu_gbs || 0,
+            "GB/s",
+            t("form.bw.tooltip"),
+          )}
+          {!autoMode && !formData.bw_gpu_gbs && (
+            <div
+              className="text-xs mb-4 p-2 rounded bg-warning-soft text-warning"
+              data-testid="bw-missing-hint"
+            >
+              {t("form.bw.missing")}
+            </div>
           )}
           {renderSliderInput(
             "eta_prefill",
@@ -2418,7 +2652,7 @@ const CalculatorForm = ({
             0.001,
             formData.rps_per_session_R,
             "",
-            "Average requests per second generated by each active session. A typical chat session ≈ 0.02 req/s.",
+            t("form.hint.requestRate"),
           )}
           {renderSliderInput(
             "sla_reserve_KSLA",
@@ -2428,7 +2662,27 @@ const CalculatorForm = ({
             0.05,
             formData.sla_reserve_KSLA,
             "",
-            "Safety multiplier to ensure capacity meets SLA targets. 1.25 = 25% extra headroom.",
+            t("form.hint.ksla"),
+          )}
+          {Number(formData.sla_reserve_KSLA) > 1.25 && (
+            <div className="mb-6">
+              <label
+                className="text-sm font-medium text-fg block mb-1"
+                htmlFor="llm-sla_reserve_justification"
+              >
+                {t("form.input.kslaJustification")}
+              </label>
+              <input
+                id="llm-sla_reserve_justification"
+                type="text"
+                value={formData.sla_reserve_justification || ""}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, sla_reserve_justification: e.target.value }))
+                }
+                placeholder={t("form.input.kslaJustificationPlaceholder")}
+                className="px-2 py-1 text-sm border border-border-strong rounded-md bg-surface text-fg placeholder:text-subtle focus:outline-none focus:ring-2 focus:ring-accent w-full"
+              />
+            </div>
           )}
         </>,
         expandedSections.sla,

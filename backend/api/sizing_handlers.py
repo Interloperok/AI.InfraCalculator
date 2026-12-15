@@ -44,20 +44,17 @@ def size_endpoint_handler(
 def _report_precheck(inp: SizingInput) -> None:
     """Reject report requests the workbook cannot reproduce.
 
-    The Excel template models co-located TP deployments only. Pipeline /
-    expert parallelism, a TP communication factor and PD-disaggregation are
-    API-only features; a report for them would silently show different
-    numbers. The workload is also run through ``run_sizing`` first so that an
-    infeasible configuration fails with the same error as ``size_llm``
-    instead of producing a workbook full of #DIV/0!.
+    The Excel template models co-located TP deployments only. Pipeline
+    parallelism (KV over TP·PP GPUs) and PD-disaggregation are API-only:
+    a report for them would silently show different numbers. Expert
+    parallelism does not change the GPU count, so it is allowed. η_TP is
+    folded into the workbook's GPU TFLOPS. The workload is also run through
+    ``run_sizing`` first so that an infeasible configuration fails with the
+    same error as ``size_llm`` instead of producing a workbook full of #DIV/0!.
     """
     unsupported = []
     if (inp.pp_degree or 1) > 1:
         unsupported.append("pp_degree > 1")
-    if (inp.ep_degree or 1) > 1:
-        unsupported.append("ep_degree > 1")
-    if inp.eta_tp is not None and inp.eta_tp < 1.0:
-        unsupported.append("eta_tp < 1")
     if inp.use_pd_disagg:
         unsupported.append("use_pd_disagg")
     if unsupported:

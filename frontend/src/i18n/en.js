@@ -181,7 +181,7 @@ const en = {
   "results.gateway.title": "Gateway quotas",
   "results.gateway.subtitle": "For LiteLLM / shared vLLM rate-limits",
   "results.gateway.peakRpmTooltip":
-    "How many model calls per minute hit the gateway at peak load. Use this as the rate-limit ceiling on your inference gateway (e.g. LiteLLM rpm, NGINX limit_req). The 'sustained' line below is the steady-state average without the SLA safety margin.",
+    "How many model calls per minute hit the gateway at peak load. Use this as the rate-limit ceiling on your inference gateway (e.g. LiteLLM rpm, NGINX limit_req). The 'sustained' line below is the steady-state average without the SLA safety margin. These are model calls (with P_par and K_calls), not user requests — both numbers are in the \"Calculation assumptions\" block.",
   "results.gateway.peakTpmTooltip":
     "Total tokens per minute (prompt tokens going in + tokens the model generates) flowing through the gateway at peak. This is what billing dashboards and per-tenant token quotas count. Use it to size the gateway's tpm budget.",
   "results.gateway.tpmSplitTooltip":
@@ -194,7 +194,7 @@ const en = {
     "Calls per minute reaching the LLM stage at peak — one call per page. Use this as the rate-limit ceiling for the LLM pool on the gateway.",
   "results.gateway.llmPeakTpmTooltip":
     "Total tokens per minute on the LLM pool at peak (system prompt + OCR'd text + JSON the model emits). Use this for the LLM-pool tpm budget.",
-  "results.gateway.peakRpm": "Peak RPM",
+  "results.gateway.peakRpm": "Peak LLM RPM",
   "results.gateway.peakTpm": "Peak TPM",
   "results.gateway.tpmSplit": "TPM split",
   "results.gateway.maxParallel": "Max parallel",
@@ -246,7 +246,7 @@ const en = {
   "form.badge.unreachable": "(HF unreachable)",
   "form.input.totalUsers": "Total Users",
   "form.input.totalUsersTooltip":
-    "Total number of internal users who may access the AI service. Increase manually past the slider max if needed.",
+    "Total number of internal users who may access the AI service. Increase manually past the slider max if needed. External (API) users share the same request profile; if their profile differs, run a separate calculation.",
   "form.input.auto": "auto",
 
   // ── VLM / OCR specific ───────────────────────────────────────────────
@@ -430,11 +430,11 @@ const en = {
   "ocrForm.throughputGpu": "OCR throughput per GPU",
   "ocrForm.empirical": "empirical",
   "ocrForm.poolUtilisation": "OCR pool utilisation (η_OCR)",
-  "ocrForm.poolUtilHint": "0.7-0.85",
+  "ocrForm.poolUtilHint": "0.78 — range midpoint, assumption until measured",
   "ocrForm.throughputCore": "OCR throughput per core",
   "ocrForm.cpuCores": "CPU cores for OCR",
   "ocrForm.handoff": "Handoff overhead",
-  "ocrForm.handoffHint": "OCR → LLM handoff",
+  "ocrForm.handoffHint": "0.01–0.03 s between services; 0 when OCR and the model share a process",
   "ocrForm.textProfile": "OCR text profile",
   "ocrForm.charsPerPage": "Characters per page",
   "ocrForm.charsPerToken": "Chars per token",
@@ -650,6 +650,113 @@ const en = {
   "form.validate.gpusPerServer": "GPUs per Server must be at least 1.",
   "form.validate.activeExceedsTotal":
     "Active parameters (MoE) cannot exceed total parameters. Check the values in the Model Architecture section.",
+  "form.validate.reasoningLimit":
+    "Reasoning is on: set the reasoning token limit (MRT_max) or a measured average.",
+  "form.reasoning.label": "Reasoning",
+  "form.reasoning.tooltip":
+    "h_think. Off — the model does not reason, MRT = 0. On — set the reasoning token limit from the model/engine config; without a measurement 50 % of the limit is used (methodology assumption, shown in the report); with a measurement — the measured average.",
+  "form.reasoning.off": "Off",
+  "form.reasoning.on": "On",
+  "form.reasoning.limit": "Reasoning limit (MRT_max)",
+  "form.reasoning.limitTooltip":
+    "Maximum reasoning tokens per call from the configuration (e.g. thinking budget / max reasoning tokens).",
+  "form.reasoning.measured": "Measured average MRT (optional)",
+  "form.reasoning.measuredTooltip":
+    "Measured average reasoning tokens per call: Avg Output Tokens − A. When 0, 50 % of the limit is used.",
+  "form.reasoning.noteOff": "MRT = 0 (reasoning off)",
+  "form.reasoning.noteAssumed": "MRT = {mrt} (assumption: 50 % of the {limit} limit, not measured)",
+  "form.reasoning.noteMeasured": "MRT = {mrt} (measured)",
+  "form.reasoning.noteNeedLimit": "Set the reasoning limit or a measured average",
+  "results.mrt.title": "Reasoning (MRT)",
+  "results.mrt.status.sla_unreachable": "SLA unreachable",
+  "results.mrt.status.input_inconsistent": "q > 1",
+  "results.mrt.sensitivity":
+    "Sensitivity: servers at 25 / 50 / 100 % of the limit — {s25} / {s50} / {s100}. For reference, does not affect the status.",
+  "form.hint.adoption":
+    "K_pen — share of the segment's users who use the product (from the rollout plan or observed data). 0.1 = 10%.",
+  "form.hint.concurrency":
+    'K_sim — share of active users holding a dialog during the peak period. How often they send requests is set by Request Rate (R), so "share pressing Enter in the same second" does not belong here. Example: 3,000 × 0.4 × 0.1 × 2 = 240 sessions; at R = 1/30 s⁻¹ → 8 requests/s.',
+  "form.hint.sessionsJ":
+    "J — dialogs one active user keeps open at the same time. How to set: from the usage scenario; refine from gateway logs. 1 is a methodology assumption.",
+  "form.hint.requestRate":
+    "R — user requests per second per session, without K_calls: the calculator multiplies by K_calls itself. How to set: from the scenario (1 request per 50 s ≈ 0.02); refine from gateway logs. 0.02 is a methodology assumption.",
+  "form.hint.ksla":
+    "K_SLA is the only overall reserve (§6.4). Default 1.25; higher values need a reason, which goes into the report (sharp peaks, pilot without data). Do not stack other reserve multipliers on top.",
+  "form.input.kslaJustification": "Reason for K_SLA > 1.25",
+  "form.input.kslaJustificationPlaceholder": "e.g. sharp peaks, pilot without data",
+  "form.hint.sp":
+    "Tokens in the system prompt. How to set: count with the target model's tokenizer; refine with prompt_tokens from gateway logs. 1000 is a methodology assumption.",
+  "form.hint.prp":
+    "Average user message, tokens. How to set: from sample requests (about 500 characters ≈ 200 tokens; more precisely — the target model's tokenizer); refine with prompt_tokens from gateway logs. 200 is a methodology assumption.",
+  "form.hint.answer":
+    "Average model answer, tokens. How to set: from the answer format and samples (about 900 characters ≈ 400 tokens; more precisely — the target model's tokenizer); refine with completion_tokens from gateway logs. 400 is a methodology assumption.",
+  "form.hint.dialogTurns":
+    "N_prp — user messages per dialog. How to set: from the scenario; refine with session tracing. 5 is a methodology assumption.",
+  "results.sla.notSet": "SLA not set, not checked",
+  "results.sla.notSetDetail":
+    "No SLA target was set, so no check was made. Computed TTFT and e2e are shown below.",
+  "results.assumptions.title": "Calculation assumptions",
+  "results.assumptions.bsReal": "BS_real — calls in work",
+  "results.assumptions.bsRealNote":
+    "Average number of other calls already in work when a new call arrives, not the number of open sessions",
+  "results.assumptions.userRpm": "User requests, RPM",
+  "results.assumptions.llmRpm": "Model calls, LLM RPM",
+  "results.assumptions.rpmNote": "LLM RPM = user requests × P_par × K_calls",
+  "results.assumptions.etaTp": "η_TP",
+  "results.assumptions.calibration": "Coefficients, {profile} row",
+  "results.assumptions.overrides": "set explicitly: {list}",
+  "results.assumptions.defaults": "Fields left at default (methodology assumptions)",
+  "results.assumptions.noDefaults": "none — all workload fields are set",
+  "results.representativeClass": "Representative class for the mixed stream",
+  "form.validate.numKvHeads":
+    "Enter the number of KV heads (N_kv) in the KV-Cache section: num_key_value_heads from the model config.json (for MHA — num_attention_heads). There is no default.",
+  "form.numKvHeads.tooltip":
+    "Number of KV-cache heads (N_kv, config.json: num_key_value_heads). For GQA/MQA it is less than attention heads (e.g. 8 for Llama-2 70B). Filled when a model is selected; there is no default — N_kv scales the KV cache linearly.",
+  "form.bw.label": "Memory Bandwidth (BW_GPU)",
+  "form.bw.tooltip":
+    "Memory bandwidth of one GPU, GB/s (GPU datasheet or table E.7). Required: without it the memory-bound decode and prefill branches are skipped and the result is marked “incomplete data, not for budget”. Filled when a GPU is selected from the catalog.",
+  "form.bw.missing":
+    "BW_GPU is not set: the result will be marked “incomplete data, not for budget”. Select a GPU from the catalog or enter the datasheet value.",
+  "results.status.incomplete_data": "Incomplete data, not for budget",
+  "results.status.incomplete_data.detail":
+    "Missing {fields}. What was not set is taken at its default; the estimate is preliminary and not for a budget.",
+  "results.missingInput.bw_gpu_gbs": "GPU memory bandwidth (BW_GPU)",
+  "results.missingInput.interconnect":
+    "GPU interconnect (needed when a TP group has more than one GPU and η_TP or η_TP^bw is not set)",
+  "results.status.input_inconsistent": "Inconsistent input",
+  "results.status.input_inconsistent.detail":
+    "A session cannot keep up with its own requests: check R, K_calls and latency.",
+  "results.status.low_instance_memory": "Low memory per instance",
+  "results.status.low_instance_memory.detail":
+    "After the model weights are placed, almost no memory is left for sessions, so the per-instance batch is practically zero. Add GPU memory, more GPUs per instance, or reduce the context.",
+  "results.status.sla_unreachable": "SLA unreachable",
+  "results.status.sla_unreachable.detail": "The SLA target is not met even when adding servers.",
+  "results.status.frequency_margin_unreachable": "Request-rate margin unreachable",
+  "results.status.frequency_margin_unreachable.detail":
+    "The required request-rate margin of a session cannot be reached on this configuration; the result uses the nominal rate.",
+  "results.status.result_sensitive": "Result is sensitive to inputs",
+  "results.status.result_sensitive.detail":
+    "A small change of the inputs (margin δ = {delta}) noticeably changes the server count. Treat the result as an estimate and verify the inputs.",
+  "results.constraint.memory": "Memory",
+  "results.constraint.prefill": "Prefill throughput",
+  "results.constraint.session_rate": "Session request rate",
+  "results.constraint.sla": "SLA",
+  "results.detailed.bLim": "Limit batch (b_lim)",
+  "results.detailed.bLimConstraint": "Batch is limited by",
+  "results.detailed.delta": "Margin δ",
+  "results.detailed.serversCap": "Servers by session flow",
+  "results.detailed.serversUnconstrained": "Servers without the limit (reference)",
+  "results.state.calc": "Design state",
+  "results.state.nom": "Nominal state",
+  "results.state.upperBound": "upper bound",
+  "results.state.batch": "Batch in work",
+  "results.state.rhoPf": "Prefill load (ρ)",
+  "results.state.ttft": "TTFT",
+  "results.state.e2e": "e2e latency",
+  "results.state.q": "Session load (q)",
+  "results.state.notApplicable": "not applicable",
+  "results.status.warnings": "Assumptions and warnings",
+  "results.sla.blocked": "SLA not checked: incomplete data",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Error",

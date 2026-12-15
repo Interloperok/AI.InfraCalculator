@@ -13,7 +13,8 @@ jest.mock("../../services/api", () => ({
   probeHuggingFace: pending,
 }));
 
-const renderForm = (props = {}) => {
+// N_kv has no default, so tests that submit supply it explicitly.
+const renderForm = ({ appliedConfig, ...props } = {}) => {
   const onSubmit = jest.fn();
   render(
     <CalculatorForm
@@ -28,7 +29,7 @@ const renderForm = (props = {}) => {
       onOpenGpuPicker={jest.fn()}
       gpuPickerResult={null}
       onClearGpuPickerResult={jest.fn()}
-      appliedConfig={null}
+      appliedConfig={appliedConfig === null ? null : { num_kv_heads: 8, ...appliedConfig }}
       onAppliedConfigConsumed={jest.fn()}
       {...props}
     />,
@@ -129,5 +130,150 @@ describe("CalculatorForm advanced sections", () => {
     expect(body).toHaveClass("grid-rows-[1fr]");
     expect(body.className).not.toMatch(/max-h-/);
     expect(screen.getByText("Effective values applied to sizing")).toBeInTheDocument();
+  });
+});
+
+describe("CalculatorForm reasoning tokens", () => {
+  const openTokens = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("button", { name: /Token Budget/i }));
+  };
+
+  it("sends reasoning off and MRT 0 by default (no 4096 default)", () => {
+    const { onSubmit } = renderForm();
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.reasoning_enabled).toBe(false);
+    expect(payload.reasoning_tokens_MRT).toBe(0);
+    expect(payload).not.toHaveProperty("reasoning_limit_tokens");
+  });
+
+  it("presets without reasoning keep MRT at 0", () => {
+    const { onSubmit } = renderForm();
+    fireEvent.click(screen.getByText("7B / 2K users"));
+    submit();
+    expect(onSubmit.mock.calls[0][0].reasoning_tokens_MRT).toBe(0);
+    expect(onSubmit.mock.calls[0][0].reasoning_enabled).toBe(false);
+  });
+
+  it("requires a limit when reasoning is on, then sends it with the 50 % note", () => {
+    const { onSubmit } = renderForm();
+    openTokens();
+    fireEvent.click(screen.getByRole("radio", { name: "On" }));
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText(/set the reasoning token limit/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Reasoning limit/i), { target: { value: "4096" } });
+    expect(screen.getByTestId("reasoning-mrt-note")).toHaveTextContent(
+      "assumption: 50 % of the 4,096 limit",
+    );
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.reasoning_enabled).toBe(true);
+    expect(payload.reasoning_limit_tokens).toBe(4096);
+    expect(payload).not.toHaveProperty("reasoning_measured_tokens");
+  });
+
+  it("sends the measured average when given", () => {
+    const { onSubmit } = renderForm({
+      appliedConfig: { reasoning_enabled: true, reasoning_limit_tokens: 4096 },
+    });
+    openTokens();
+    fireEvent.change(screen.getByLabelText(/Measured average MRT/i), {
+      target: { value: "900" },
+    });
+    expect(screen.getByTestId("reasoning-mrt-note")).toHaveTextContent("MRT = 900 (measured)");
+    submit();
+    expect(onSubmit.mock.calls[0][0].reasoning_measured_tokens).toBe(900);
+  });
+});
+
+describe("Agentic presets: CoT-SC uses parallel branches", () => {
+  const openAgentic = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("button", { name: /App Architecture pattern/i }));
+  };
+
+  it("sends P_par = 1 by default", () => {
+    const { onSubmit } = renderForm();
+    submit();
+    expect(onSubmit.mock.calls[0][0].parallel_branches_P).toBe(1);
+  });
+
+  it("CoT-SC sets P_par = 5 and K_calls = 1 instead of K_calls = 5", () => {
+    const { onSubmit } = renderForm();
+    openAgentic();
+    fireEvent.click(screen.getByRole("button", { name: /CoT-SC/ }));
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.parallel_branches_P).toBe(5);
+    expect(payload.k_calls).toBe(1);
+  });
+
+  it("switching to another preset resets P_par", () => {
+    const { onSubmit } = renderForm();
+    openAgentic();
+    fireEvent.click(screen.getByRole("button", { name: /CoT-SC/ }));
+    fireEvent.click(screen.getByRole("button", { name: /ReAct agent/ }));
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.parallel_branches_P).toBe(1);
+    expect(payload.k_calls).toBe(5);
+  });
+});
+
+describe("CalculatorForm calibration defaults", () => {
+  it("submits the dense row of methodologyDefaults.json", () => {
+    // before: η_pf 0.2, η_dec 0.15, C 8 hard-coded in the form
+    const defaults = require("../../data/methodologyDefaults.json").profiles.dense.values;
+    const { onSubmit } = renderForm();
+    submit();
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.eta_prefill).toBe(defaults.eta_prefill);
+    expect(payload.eta_decode).toBe(defaults.eta_decode);
+    expect(payload.saturation_coeff_C).toBe(defaults.saturation_coeff_C);
+    expect(payload).not.toHaveProperty("sla_reserve_justification");
+  });
+});
+
+describe("CalculatorForm required physical inputs", () => {
+  it("blocks submit without N_kv instead of silently using 32", () => {
+    const { onSubmit } = renderForm({ appliedConfig: null });
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText(/Enter the number of KV heads/i)).toBeInTheDocument();
+  });
+
+  it("sends N_kv once it is set", () => {
+    const { onSubmit } = renderForm();
+    submit();
+    expect(onSubmit.mock.calls[0][0].num_kv_heads).toBe(8);
+  });
+
+  it("drops an empty BW_GPU and warns about incomplete data in manual mode", () => {
+    const { onSubmit } = renderForm();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("button", { name: /Compute/i }));
+    expect(screen.getByTestId("bw-missing-hint")).toBeInTheDocument();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("bw_gpu_gbs");
+  });
+
+  it("sends BW_GPU entered manually", () => {
+    const { onSubmit } = renderForm({ appliedConfig: { bw_gpu_gbs: 3350 } });
+    submit();
+    expect(onSubmit.mock.calls[0][0].bw_gpu_gbs).toBe(3350);
+  });
+
+  it.each([
+    ["32B / 100K users", 1935],
+    ["7B / 2K users", 1935],
+    ["70B / 10K users", 2039],
+  ])("preset %s fills BW_GPU from the GPU catalog (%d GB/s)", (preset, bw) => {
+    const { onSubmit } = renderForm({ appliedConfig: null });
+    fireEvent.click(screen.getByText(preset));
+    submit();
+    expect(onSubmit.mock.calls[0][0].bw_gpu_gbs).toBe(bw);
   });
 });

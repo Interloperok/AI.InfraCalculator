@@ -109,10 +109,13 @@ class TestAttentionWidth:
 class TestPipeline:
     def test_single_final_state_and_status(self):
         r = run_sizing(SizingInput(**EXCEL_INPUT))
-        assert r.iteration_status == "converged"
         assert r.servers_final == max(r.servers_by_memory, r.servers_by_compute)
-        assert r.servers_trajectory[0] == r.servers_by_memory
-        # e2e_load is computed at the final BS and never below the BS = 1 bound
+        # Limit batch and two states instead of the server-count iteration.
+        assert r.b_lim is not None and r.b_lim_constraint == "prefill"
+        assert r.state_calc is not None and r.state_nom is not None
+        assert r.state_nom.bs_real <= r.state_calc.bs_real <= r.b_lim + 1e-9
+        assert r.state_calc.rho_pf <= r.rho_pf_max_used + 1e-9
+        # e2e_load is computed at the working batch and never below e2e_load(0)
         assert r.e2e_latency_load >= r.e2e_latency_analyt
         assert r.e2e_latency_for_sla == r.e2e_latency_load
         assert r.ttft_bs1 <= r.ttft_analyt
@@ -129,27 +132,29 @@ class TestPipeline:
         assert agent.peak_tpm_output == pytest.approx(agent.peak_rpm * agent.Tdec_tokens)
         assert agent.peak_tpm_input == pytest.approx(agent.peak_rpm * agent.SL_pf_input_length)
 
-    def test_sla_checked_at_final_batch(self):
-        r = run_sizing(
-            SizingInput(
-                **{
-                    **EXCEL_INPUT,
-                    "ttft_sla": 1.01,
-                    "e2e_latency_sla": 100,
-                    "sla_fit_servers": False,
-                }
-            )
-        )
-        # TTFT(BS*) > 1.01 ≥ TTFT(1): SLA must use the loaded value
-        assert r.ttft_bs1 <= 1.01 < r.ttft_analyt
-        assert r.ttft_sla_pass is False
-        assert r.sla_passed is False
+    def test_sla_limits_batch_and_is_met_at_working_batch(self):
+        r = run_sizing(SizingInput(**{**EXCEL_INPUT, "ttft_sla": 1.01, "e2e_latency_sla": 100}))
+        # TTFT(0) ≤ 1.01 < TTFT at the prefill-limited batch: SLA bounds the batch,
+        # servers are added, and the SLA holds at the working batch.
+        assert r.ttft_bs1 <= 1.01
+        assert r.b_lim_constraint == "sla"
+        assert r.ttft_analyt <= 1.01
+        # EXCEL_INPUT has no BW_GPU: a pass is not reported on incomplete data
+        assert r.sla_check_blocked is True and r.ttft_sla_pass is None
+        assert r.servers_by_compute > run_sizing(SizingInput(**EXCEL_INPUT)).servers_by_compute
+
+    def test_sla_unreachable_by_adding_servers(self):
+        r = run_sizing(SizingInput(**{**EXCEL_INPUT, "ttft_sla": 0.5}))
+        # TTFT(0) > 0.5 already on an unloaded instance
+        assert "sla_unreachable" in r.status_flags and r.sizing_status == "incomplete_data"
+        assert r.batch_limits["sla"] is None
+        assert r.ttft_sla_pass is False and r.sla_passed is False
 
 
 class TestReportPrecheck:
     @pytest.mark.parametrize(
         "override",
-        [{"pp_degree": 2}, {"ep_degree": 2}, {"eta_tp": 0.9}, {"use_pd_disagg": True}],
+        [{"pp_degree": 2}, {"use_pd_disagg": True}],
     )
     def test_unsupported_features_rejected(self, override):
         from fastapi import HTTPException

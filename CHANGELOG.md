@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- VLM and OCR batch pools treated the page time at `BS_max` as the time one
+  GPU spends on one page. A replica that keeps `BS_max` pages in flight
+  finishes that many pages per page-time, and a replica may hold more than
+  one GPU, so the pool was high by about `BS_max / GPUs per replica`.
+  The count is now GPUs per replica times the replicas needed to finish
+  `D` pages in the window:
+  `N_GPU = GPUs_per_replica · ⌈D / (W · η_batch · X)⌉`.
+  `X` is the best pages per second of one replica over batch sizes up to
+  `BS_max`, capped when prefill is limited by memory. Without that cap,
+  `X = BS_max / t_page(BS_max)`. The window check uses the same rate.
+  The OCR pool is unchanged: its rate is already pages per second per GPU.
+  On the combined-window example, 10 000 pages that previously needed
+  14 GPUs now fit on 1 GPU (the online pool). The example volume is
+  100 000 pages so the batch pool is still larger than online: 5 GPUs,
+  and the 8-hour window is still too short for the single online GPU.
+- `t_page_*_at_bs_max` is the time of one page while `BS_max` pages are in
+  flight. The batch pool is sized from `x_lim_vlm` / `x_lim_llm` (pages per
+  second of one replica), not from that page time alone. The result also
+  reports the batch size at which that rate is reached and the number of
+  batch replicas.
+- `calc_n_gpu_batch` and `calc_window_sufficient` require `bs_max` and
+  `gpus_per_replica`. They no longer default to one page on one GPU.
+
+### Changed
+
+- The batch and server count by compute use a limit batch `b_lim`: the minimum of
+  the memory, prefill-load, session-rate and SLA limits. The `BS_max` iteration and
+  the SLA-fit loop are removed. The result has a design state and a nominal state.
+- Decode and prefill throughput by memory use the effective bandwidth of a
+  tensor-parallel instance (`eta_tp_bw`, new optional input) and the KV-cache
+  replication factor. New optional input `rho_pf_max` (default 0.85).
+- `sizing_status` has new values: `low_instance_memory`,
+  `frequency_margin_unreachable`, `result_sensitive`. `BS_real` is now a number
+  with a fraction and `servers_by_compute` can be `null` (async mode, low memory).
+
+### Removed
+
+- Output fields `iteration_count`, `iteration_status`, `servers_trajectory`,
+  `servers_before_sla_fit`, `sla_fit_status`. Input `sla_fit_servers` is ignored.
+
 ## [1.6.0] - 2026-10-01
 
 ### Added
@@ -226,9 +268,14 @@ per-GPU throughput.
 Adds batch-mode and combined-deployment sizing to both `/v1/size-vlm`
 and `/v1/size-ocr` endpoints. Batch mode evaluates per-page time at
 `BS = BS_max` (steady-state, no SLA constraint) and sizes the pool by
-window economics: `N_GPU^stage,batch = ⌈D · t_page / (W · η_batch)⌉`.
-Combined deployment takes per-pool max of online and batch counts —
-non-overlapping windows reuse the same hardware where possible.
+window economics. Combined deployment takes per-pool max of online and
+batch counts — non-overlapping windows reuse the same hardware where
+possible.
+
+The original pool formula `⌈D · t_page / (W · η_batch)⌉` counted one page
+at a time. See Unreleased: a replica finishes `BS_max` pages per page-time,
+GPUs are added in whole replicas, and prefill can cap the page rate. The
+window check uses that same rate.
 
 **Added:**
 - `core.sizing_math.calc_n_gpu_batch(d, t_page_at_bs_max, w, eta_batch)`:
@@ -805,7 +852,7 @@ reasoning tokens that haven't been generated yet).
 
 #### P1: Memory-bandwidth-bound decode
 
-Implements §6.1 H-7 from methodology v3:
+Implements §6.1 from methodology v3:
 `Th_dec = min(Th_dec^compute, Th_dec^mem)`.
 
 **Added:**

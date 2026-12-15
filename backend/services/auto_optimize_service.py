@@ -172,6 +172,9 @@ def auto_optimize(inp: AutoOptimizeInput) -> AutoOptimizeResponse:
                             system_prompt_tokens_SP=inp.system_prompt_tokens_SP,
                             user_prompt_tokens_Prp=inp.user_prompt_tokens_Prp,
                             reasoning_tokens_MRT=inp.reasoning_tokens_MRT,
+                            reasoning_enabled=inp.reasoning_enabled,
+                            reasoning_limit_tokens=inp.reasoning_limit_tokens,
+                            reasoning_measured_tokens=inp.reasoning_measured_tokens,
                             answer_tokens_A=inp.answer_tokens_A,
                             dialog_turns=inp.dialog_turns,
                             # KV
@@ -190,6 +193,9 @@ def auto_optimize(inp: AutoOptimizeInput) -> AutoOptimizeResponse:
                             saturation_coeff_C=inp.saturation_coeff_C,
                             # Compute
                             gpu_flops_Fcount=gpu["tflops"],
+                            # BW_GPU from the catalog row; missing
+                            # bandwidth marks the candidate incomplete_data.
+                            bw_gpu_gbs=gpu.get("memory_bandwidth_gbs"),
                             eta_prefill=inp.eta_prefill,
                             eta_decode=inp.eta_decode,
                             th_prefill_empir=None,
@@ -290,7 +296,7 @@ def auto_optimize(inp: AutoOptimizeInput) -> AutoOptimizeResponse:
                 servers_final=item["servers"],
                 total_gpus=item["total_gpus"],
                 servers_by_memory=item["result"].servers_by_memory,
-                servers_by_compute=item["result"].servers_by_compute,
+                servers_by_compute=item["result"].servers_by_compute or 0,
                 sessions_per_server=item["result"].sessions_per_server,
                 instances_per_server_tp=item["result"].instances_per_server_tp,
                 th_server_comp=round(item["result"].th_server_comp, 4),

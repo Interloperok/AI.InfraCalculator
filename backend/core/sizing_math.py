@@ -329,7 +329,7 @@ def calc_p_effective(p_dense, p_moe, n_experts, k_experts, bs_real=1):
     For MoE at BS = 1 about k/N_experts experts are covered; for large
     BS the statistical coverage approaches the full sum (P_dense + P_moe).
 
-    Used in the memory-bandwidth-bound decode formula (§6.1 H-7) —
+    Used in the memory-bandwidth-bound decode formula (§6.1) —
     reflects the actual weight volume read from memory per forward
     pass of a batch.
     """
@@ -394,14 +394,20 @@ def calc_th_prefill_cb_mem(
     mkv_gb,
     bs_real,
     o_fixed_gb=0.0,
+    k_kv=1.0,
 ):
     """
     Section 6.1 (Раздел 6.1) — memory-bandwidth-bound prefill ceiling in continuous batching (tokens/sec).
 
-    Th_pf^cb,mem = (C_pf × BW_GPU × 10⁹ × η_mem)
-                 / (P_eff(BS_real + 1) × 10⁹ × B_quant
-                    + BS_real × M_KV × 1024³
+    Th_pf^cb,mem = (C_pf × BW_inst × 10⁹ × η_mem)
+                 / (P_eff(b + 1) × 10⁹ × B_quant
+                    + b × M_KV × k_KV × 1024³
                     + O_fixed × 1024³)
+
+    ``bw_gpu_gbs`` is the memory bandwidth of the whole instance
+    (BW_inst = BW_GPU · GPU_TP · η_TP^bw, ``calc_bw_inst``); ``bs_real`` is the
+    number of other calls the new call finds in work (b, may be fractional);
+    ``k_kv`` is the KV read multiplicity (``calc_k_kv``).
 
     C_pf — chunked-prefill step budget (vLLM max_num_batched_tokens minus
     the decode share). Typically 32-512 tokens. Dominates for BS_real ≥ 4
@@ -414,7 +420,7 @@ def calc_th_prefill_cb_mem(
     numerator = c_pf * bw_gpu_gbs * 1e9 * eta_mem
     denominator = (
         p_effective_at_bs_plus_1 * 1e9 * b_quant
-        + bs_real * mkv_gb * (1024**3)
+        + bs_real * mkv_gb * k_kv * (1024**3)
         + o_fixed_gb * (1024**3)
     )
     if denominator <= 0:
@@ -462,14 +468,18 @@ def calc_th_decode_mem(
     mkv_gb,
     bs_real=1,
     o_fixed_gb=0.0,
+    k_kv=1.0,
 ):
     """
-    Section 6.1 (Раздел 6.1) H-7 — memory-bandwidth-bound decode throughput (tokens/sec).
+    Section 6.1 (Раздел 6.1) — memory-bandwidth-bound decode throughput (tokens/sec).
 
-    Th_dec_mem(BS_real) = (BW_GPU × 10⁹ × η_mem)
-                        / (P_eff(BS_real) × 10⁹ × B_quant
-                           + BS_real × M_KV × 1024³
-                           + O_fixed × 1024³)
+    Th_dec_mem(n) = (BW_inst × 10⁹ × η_mem)
+                  / (P_eff(n) × 10⁹ × B_quant
+                     + n × M_KV × k_KV × 1024³
+                     + O_fixed × 1024³)
+
+    ``bw_gpu_gbs`` is BW_inst of the whole instance (``calc_bw_inst``); ``bs_real``
+    is n, the number of calls in work (b + 1 in the working-batch model).
 
     For P1: P_eff = params_billions (treated as P_active until P3 adds MoE
     accounting); BS_real = 1 (until P4 adds iterative coupling).
@@ -481,7 +491,9 @@ def calc_th_decode_mem(
         return 0.0
     numerator = bw_gpu_gbs * 1e9 * eta_mem
     denominator = (
-        params_billions * 1e9 * b_quant + bs_real * mkv_gb * (1024**3) + o_fixed_gb * (1024**3)
+        params_billions * 1e9 * b_quant
+        + bs_real * mkv_gb * k_kv * (1024**3)
+        + o_fixed_gb * (1024**3)
     )
     if denominator <= 0:
         return 0.0
@@ -627,6 +639,262 @@ def calc_servers_by_compute(Ssim, R, KSLA, th_server_comp):
     if th_server_comp <= 0:
         return math.inf
     return math.ceil((Ssim * R * KSLA) / th_server_comp)
+
+
+# ═══════════════════════════════════════════════════════════
+# Sections 6.1–6.4, 7.1–7.2: instance batch by active LLM calls
+# (Разделы 6.1–6.4, 7.1–7.2: батч по активным вызовам, предельный батч)
+# ═══════════════════════════════════════════════════════════
+
+# Таблица Е.5б (черновик): η_TP^bw — эффективность масштабирования BW по GPU экземпляра.
+ETA_TP_BW_NVLINK: dict[int, float] = {1: 1.00, 2: 0.90, 4: 0.75, 8: 0.60}
+ETA_TP_BW_PCIE: dict[int, float] = {1: 1.00, 2: 0.85, 4: 0.65, 8: 0.50}
+
+# Допустимая загрузка prefill по умолчанию (ρ_pf^max, §6.2).
+RHO_PF_MAX_DEFAULT = 0.85
+# Порог запаса δ для статуса «результат чувствителен к входам» (§6.4).
+DELTA_SENSITIVE = 0.1
+
+
+def classify_interconnect(interconnect):
+    """
+    Table Е.5б column for an interconnect label: ``"pcie"`` for PCIe,
+    ``"nvlink"`` otherwise. An unknown (or unset) interconnect uses the
+    NVLink column (Е.5б).
+    """
+    if isinstance(interconnect, str) and interconnect.strip().lower().startswith("pcie"):
+        return "pcie"
+    return "nvlink"
+
+
+def calc_eta_tp_bw(gpu_tp, interconnect="nvlink"):
+    """
+    Table Е.5б — η_TP^bw for ``gpu_tp`` GPUs in the TP group of one stage.
+
+    1 → 1.0; 2/4/8 from the table (NVLink or PCIe column); other values are
+    interpolated linearly in log2(GPU_TP); GPU_TP > 8 takes the row for 8.
+    """
+    table = ETA_TP_BW_PCIE if classify_interconnect(interconnect) == "pcie" else ETA_TP_BW_NVLINK
+    if gpu_tp <= 1:
+        return table[1]
+    if gpu_tp >= 8:
+        return table[8]
+    keys = sorted(table)
+    for lo, hi in zip(keys, keys[1:]):
+        if lo <= gpu_tp <= hi:
+            frac = (math.log2(gpu_tp) - math.log2(lo)) / (math.log2(hi) - math.log2(lo))
+            return table[lo] + (table[hi] - table[lo]) * frac
+    return table[8]  # pragma: no cover - keys cover [1, 8]
+
+
+def calc_bw_inst(bw_gpu_gbs, gpu_tp, eta_tp_bw):
+    """
+    Section 6.1 — memory bandwidth of one model instance (GB/s).
+
+    BW_inst = BW_GPU · GPU_TP · η_TP^bw
+    """
+    return bw_gpu_gbs * gpu_tp * eta_tp_bw
+
+
+def calc_k_kv(gpu_tp, n_kv, is_mla=False):
+    """
+    Section 6.1 — KV read multiplicity under replicated KV heads.
+
+    k_KV = GPU_TP / min(GPU_TP, N_kv); for MLA the latent lives on every card,
+    so k_KV = GPU_TP.
+    """
+    if gpu_tp <= 1:
+        return 1.0
+    if is_mla:
+        return float(gpu_tp)
+    return gpu_tp / min(gpu_tp, max(1, n_kv))
+
+
+def calc_service_time(sl_pf_eff, th_pf, t_dec, th_dec):
+    """
+    Section 6.2 — time one LLM call spends in the engine at batch b.
+
+    W(b) = SL_pf^eff / Th_pf(b) + T_dec / Th_dec(b + 1)
+
+    ``th_pf`` is taken at b, ``th_dec`` at b + 1. Returns ``inf`` if any
+    throughput is not positive.
+    """
+    if th_pf <= 0 or th_dec <= 0:
+        return float("inf")
+    return sl_pf_eff / th_pf + t_dec / th_dec
+
+
+def calc_C_at_batch(b, w):
+    """Section 6.2 — C^model(b) = b / W(b) (calls/sec per instance); 0 if W is not finite."""
+    if b <= 0 or w <= 0 or math.isinf(w):
+        return 0.0
+    return b / w
+
+
+def calc_rho_pf(b, sl_pf_eff, th_pf, w):
+    """
+    Section 6.2 — prefill utilisation ρ_pf(b) = C(b) · SL_pf^eff / Th_pf(b).
+
+    Mean number of calls in prefill at the same moment.
+    """
+    if b <= 0:
+        return 0.0
+    if th_pf <= 0 or w <= 0 or math.isinf(w):
+        return float("inf")
+    return b * (sl_pf_eff / th_pf) / w
+
+
+def calc_t_wait_pf(rho_pf, sl_pf_eff, th_pf):
+    """
+    Section 6.2 — mean wait for the start of prefill, M/D/1 (Pollaczek–Khinchine).
+
+    T_wait^pf = ρ / (2 (1 − ρ)) · SL_pf^eff / Th_pf; ∞ at ρ ≥ 1; 0 at ρ = 0.
+    """
+    if rho_pf <= 0:
+        return 0.0
+    if rho_pf >= 1 or th_pf <= 0:
+        return float("inf")
+    return rho_pf / (2.0 * (1.0 - rho_pf)) * sl_pf_eff / th_pf
+
+
+def calc_e2e_latency_load_at_batch(w, t_wait_pf, t_overhead):
+    """Section 7.2 — e2eLatency_load(b) = W(b) + T_wait^pf(b) + T_overhead."""
+    return w + t_wait_pf + t_overhead
+
+
+def calc_ttft_at_batch(t_wait_pf, sl_pf_eff, th_pf, th_dec, t_overhead):
+    """
+    Section 7.1 — TTFT(b) = T_wait^pf(b) + SL_pf^eff / Th_pf(b) + 1 / Th_dec(b + 1) + T_overhead.
+    """
+    if th_pf <= 0 or th_dec <= 0:
+        return float("inf")
+    return t_wait_pf + sl_pf_eff / th_pf + 1.0 / th_dec + t_overhead
+
+
+def calc_b_mem(bs_max, with_margin=False):
+    """
+    Section 6.4, constraint 1 — largest mean batch allowed by KV memory.
+
+    Default (KV for all open sessions, sync wait): b_mem = BS_max − 1.
+    With a margin for batch fluctuations (async wait): b + 1 + 2·√(b + 1) ≤ BS_max,
+    i.e. b_mem = BS_max + 1 − 2·√(BS_max + 1). May be ≤ 0 (BS_max ≤ 3).
+    """
+    if with_margin:
+        return bs_max + 1 - 2.0 * math.sqrt(bs_max + 1)
+    return float(bs_max - 1)
+
+
+def calc_session_load_q(r, k_sla, k_calls, e2e_load, t_tools):
+    """Section 6.4, constraint 3 — q = R · K_SLA · (K_calls · e2eLatency_load + t_tools)."""
+    return r * k_sla * (k_calls * e2e_load + t_tools)
+
+
+def calc_w_q(r, k_sla, k_calls, t_tools):
+    """
+    Section 6.4 — largest call latency keeping q ≤ 1.
+
+    W_q = (1 / (R · K_SLA) − t_tools) / K_calls; with K_SLA = 1 it is W_q^nom.
+    """
+    return (1.0 / (r * k_sla) - t_tools) / k_calls
+
+
+def calc_delta(limit, value_at_zero):
+    """Section 6.4 — relative margin δ = (limit − value at b = 0) / limit."""
+    if limit <= 0:
+        return 0.0
+    return (limit - value_at_zero) / limit
+
+
+def find_max_batch(ok, hi, grid=512):
+    """
+    Section 6.4 — largest b ∈ [0; hi] at which the predicate ``ok`` holds.
+
+    ``None`` if ``ok(0)`` is false. The scale is scanned on a grid up to the
+    first violation and refined by bisection in the last interval, so a
+    non-monotone empirical table yields the batch before the first violation.
+    """
+    hi = float(hi)
+    if not ok(0.0):
+        return None
+    if hi <= 0:
+        return 0.0
+    prev = 0.0
+    bad = None
+    for i in range(1, grid + 1):
+        x = hi * i / grid
+        if not ok(x):
+            bad = x
+            break
+        prev = x
+    if bad is None:
+        return hi
+    lo, up = prev, bad
+    for _ in range(60):
+        mid = (lo + up) / 2.0
+        if ok(mid):
+            lo = mid
+        else:
+            up = mid
+    return lo
+
+
+def calc_c_lim(c_of_b, b_lim, grid=64):
+    """
+    Section 6.4 — C_lim = max over 0 < b ≤ b_lim of C^model(b).
+
+    The maximum over a segment (not the value at b_lim) covers non-monotone
+    empirical tables; for analytic formulas C_lim = C(b_lim).
+    """
+    if b_lim <= 0:
+        return 0.0
+    best = c_of_b(b_lim)
+    for i in range(1, grid):
+        best = max(best, c_of_b(b_lim * i / grid))
+    return best
+
+
+def solve_working_batch(c_of_b, lam_inst, hi, grid=512):
+    """
+    Section 6.2 — BS_real = min{b ≥ 0 : C^model(b) ≥ λ_inst}, b ∈ [0; hi].
+
+    ``None`` if there is no root up to ``hi``. Found on a grid and refined by
+    bisection (the smallest root is the stable state).
+    """
+    if lam_inst <= 0:
+        return 0.0
+    hi = float(hi)
+    if hi <= 0:
+        return None
+    prev = 0.0
+    found = None
+    for i in range(1, grid + 1):
+        x = hi * i / grid
+        if c_of_b(x) >= lam_inst:
+            found = x
+            break
+        prev = x
+    if found is None:
+        return None
+    lo, up = prev, found
+    for _ in range(60):
+        mid = (lo + up) / 2.0
+        if c_of_b(mid) >= lam_inst:
+            up = mid
+        else:
+            lo = mid
+    return up
+
+
+def calc_servers_cap(ssim_branches, n_instances, b_lim):
+    """
+    Section 6.4 — upper bound on servers under sync wait.
+
+    Servers_cap = ⌈S_sim · P_par / (N_TP · (⌊b_lim⌋ + 1))⌉: calls of one session
+    are sequential, so an instance with ≤ ⌊b_lim⌋ + 1 sessions never exceeds b_lim.
+    """
+    if n_instances <= 0:
+        return math.inf
+    return math.ceil(ssim_branches / (n_instances * (math.floor(b_lim) + 1)) - 1e-9)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -833,47 +1101,167 @@ def calc_t_llm_target(sla_page, t_ocr, t_handoff=0.0):
     return sla_page - t_ocr - t_handoff
 
 
-# ── P9c: Batch-mode sizing (Приложение И.5) ──
+# ── P9c: Batch-mode sizing ──
 
 
-def calc_n_gpu_batch(d_pages, t_page_at_bs_max, w_seconds, eta_batch):
+def calc_replica_page_rate(n, t_page, th_pf_instance, sl_pf_eff):
     """
-    Appendix И.5 (Приложение И.5) — GPUs in the batch pool for window processing.
+    Pages per second of one replica at concurrency ``n``.
 
-    N_GPU^stage,batch = ⌈ D · t_page^stage / (W · η_batch) ⌉
+    min(n / t_page(n), Th_pf(n − 1) / SL_pf_eff)
 
-    Where:
-      D — pages to process per window (pages/window)
-      t_page^stage — per-page time at BS = BS_max (steady-state, no SLA)
-      W — window length (seconds, typically 28800 for an 8-hour night window)
-      η_batch — utilization in batch mode (0.85-0.95)
+    ``t_page(n)`` is the time until one page finishes while the replica
+    keeps ``n`` pages in flight, so the replica completes ``n`` pages in
+    that time. ``th_pf_instance`` is the instance-level prefill throughput
+    already evaluated at concurrency ``n − 1`` (tokens/s, not divided by
+    the number of calls). The second term is the ceiling when prefill is
+    limited by memory. It does not apply when there is no prefill work
+    (``sl_pf_eff <= 0``).
 
-    Returns math.inf on invalid inputs (caller must detect).
+    Returns 0 when this concurrency cannot be served.
     """
-    if w_seconds <= 0 or eta_batch <= 0:
+    if n <= 0 or not math.isfinite(t_page) or t_page <= 0:
+        return 0.0
+    session_rate = n / t_page
+    if sl_pf_eff <= 0:
+        return session_rate
+    if not math.isfinite(th_pf_instance) or th_pf_instance <= 0:
+        return 0.0
+    return min(session_rate, th_pf_instance / sl_pf_eff)
+
+
+def calc_batch_x_lim(page_rates):
+    """
+    Best pages/s of one replica over the concurrency grid.
+
+    X_lim = max over 1 ≤ n ≤ BS_max of ``calc_replica_page_rate``.
+    Returns 0 when no concurrency can be served.
+    """
+    best, _n = calc_batch_x_lim_at((i + 1, rate) for i, rate in enumerate(page_rates))
+    return best
+
+
+def calc_batch_x_lim_at(indexed_rates):
+    """
+    Best pages/s of one replica and the concurrency where it is reached.
+
+    Accepts ``(n, page_rate)`` pairs. On a tie the smaller concurrency is kept.
+    Returns ``(0.0, None)`` when no concurrency can be served.
+    """
+    best = 0.0
+    best_n = None
+    for n, rate in indexed_rates:
+        if rate is None or not math.isfinite(rate) or rate <= best:
+            continue
+        best = rate
+        best_n = n
+    return best, best_n
+
+
+def _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica):
+    """
+    Pages/s of one replica.
+
+    General form: the caller passes ``pages_per_sec_per_replica`` (X_lim).
+    Simple form, used when that argument is omitted: X = BS_max / t_page(BS_max).
+    That is exact when the page rate does not fall as the batch grows and the
+    prefill ceiling does not bind, so the maximum is at BS_max.
+
+    Returns None when the rate is unusable.
+    """
+    if pages_per_sec_per_replica is not None:
+        rate = pages_per_sec_per_replica
+    else:
+        if bs_max <= 0 or not math.isfinite(t_page_at_bs_max) or t_page_at_bs_max <= 0:
+            return None
+        rate = bs_max / t_page_at_bs_max
+    if not math.isfinite(rate) or rate <= 0:
+        return None
+    return rate
+
+
+def calc_n_gpu_batch(
+    d_pages,
+    t_page_at_bs_max,
+    w_seconds,
+    eta_batch,
+    bs_max,
+    gpus_per_replica,
+    pages_per_sec_per_replica=None,
+):
+    """
+    GPUs in a batch pool that must finish ``d_pages`` inside the window.
+
+    N_GPU = gpus_per_replica · ⌈ D / (W · η_batch · X) ⌉
+
+    ``bs_max`` and ``gpus_per_replica`` are required. There is no default
+    that would size the pool as one page on one GPU.
+
+    X is pages per second of one replica (see ``_batch_pages_per_replica``).
+    GPUs are added in whole replicas: the ceiling is on the replica count,
+    then multiplied by the GPUs of one replica.
+
+    The simple form is the same expression with X = BS_max / t_page(BS_max):
+
+    N_GPU = gpus_per_replica · ⌈ D · t_page(BS_max) / (BS_max · W · η_batch) ⌉
+
+    A caller that really has one page on one GPU (the OCR pool, where
+    ``t_page`` is already seconds per page per GPU) passes ``bs_max=1``
+    and ``gpus_per_replica=1`` itself.
+
+    Returns math.inf on invalid inputs (caller must detect) and 0 when
+    there are no pages to process.
+    """
+    if w_seconds <= 0 or eta_batch <= 0 or gpus_per_replica <= 0 or bs_max <= 0:
         return math.inf
-    if t_page_at_bs_max == float("inf") or t_page_at_bs_max <= 0:
+    pages_per_sec = _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica)
+    if pages_per_sec is None:
         return math.inf
     if d_pages <= 0:
         return 0
-    return math.ceil(d_pages * t_page_at_bs_max / (w_seconds * eta_batch))
+    replicas = math.ceil(d_pages / (w_seconds * eta_batch * pages_per_sec))
+    return int(gpus_per_replica) * replicas
 
 
-def calc_window_sufficient(w_seconds, d_pages, t_page_at_bs_max, n_gpu_online, eta_batch):
+def calc_window_sufficient(
+    w_seconds,
+    d_pages,
+    t_page_at_bs_max,
+    n_gpu_online,
+    eta_batch,
+    bs_max,
+    gpus_per_replica,
+    pages_per_sec_per_replica=None,
+):
     """
-    Appendix И.1 (Приложение И.1) — sufficiency of window W for batch load on the online pool.
+    Whether window W is long enough for the batch load on the online pool.
 
-    W ≥ D · t_page^stage / (N_GPU^stage,online · η_batch)
+    W ≥ D · gpus_per_replica / (N_GPU_online · X · η_batch)
 
-    If satisfied — batch load fits on the online pool without additional
-    GPUs. Otherwise a separate batch pool or window/D adjustments are
-    needed.
+    ``bs_max`` and ``gpus_per_replica`` are required, same as
+    ``calc_n_gpu_batch``. X is the same pages/s per replica. With the
+    simple form X = BS_max / t_page(BS_max) this is
+
+    W ≥ D · t_page(BS_max) · gpus_per_replica / (BS_max · N_GPU_online · η_batch)
+
+    True when the online pool finishes D pages inside the window. False when
+    the pool, the rate, or the window is unusable.
     """
-    if n_gpu_online <= 0 or eta_batch <= 0 or w_seconds <= 0:
+    if (
+        n_gpu_online <= 0
+        or eta_batch <= 0
+        or w_seconds <= 0
+        or gpus_per_replica <= 0
+        or bs_max <= 0
+    ):
         return False
-    if t_page_at_bs_max == float("inf") or t_page_at_bs_max <= 0:
+    pages_per_sec = _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica)
+    if pages_per_sec is None:
         return False
-    required_w = d_pages * t_page_at_bs_max / (n_gpu_online * eta_batch)
+    if d_pages <= 0:
+        return True
+    replicas_online = n_gpu_online / gpus_per_replica
+    required_w = d_pages / (replicas_online * pages_per_sec * eta_batch)
     return w_seconds >= required_w
 
 

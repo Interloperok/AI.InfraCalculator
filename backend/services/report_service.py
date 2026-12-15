@@ -137,7 +137,10 @@ class ReportGenerator:
         ws["D15"] = inp.system_prompt_tokens_SP
         ws["D16"] = inp.user_prompt_tokens_Prp
         ws["D17"] = inp.answer_tokens_A
-        ws["D18"] = inp.reasoning_tokens_MRT
+        # the effective MRT (off / measured / 50 % of the limit / direct).
+        from services.sizing_service import resolve_mrt
+
+        ws["D18"] = resolve_mrt(inp)[0]
         ws["D19"] = inp.dialog_turns
         # h_reason (§2.2): reasoning of past turns kept in history.
         ws["D23"] = 1 if inp.reasoning_in_history else 0
@@ -147,6 +150,7 @@ class ReportGenerator:
         ws["D29"] = inp.gpus_per_server
         ws["D30"] = inp.kavail
         ws["D31"] = inp.tp_multiplier_Z
+        ws["D33"] = inp.parallel_branches_P
 
         # ── Model (Section 3) ──
         self._select_model(wb, inp)
@@ -178,6 +182,13 @@ class ReportGenerator:
         ws["D76"] = inp.sla_reserve_KSLA
         ws["D77"] = inp.ttft_sla if inp.ttft_sla else 0
         ws["D78"] = inp.e2e_latency_sla if inp.e2e_latency_sla else 0
+        ws["D93"] = inp.rho_pf_max
+        ws["D94"] = inp.eta_tp_bw
+        ws["D95"] = inp.interconnect
+        ws["D96"] = inp.wait_mode
+        ws["D97"] = inp.t_tools_request
+        ws["D98"] = inp.e2e_sla_scope
+        ws["D99"] = 1 if inp.eta_tp is not None else 0
 
         # ── Agentic / RAG / tool-use (Appendix В) ──
         # The sheet has one SP_tools slot; the backend folds static RAG
@@ -201,7 +212,7 @@ class ReportGenerator:
             label,
             {
                 "B": inp.gpu_mem_gb,
-                "C": self._resolve_gpu_tflops(inp),
+                "C": self._resolve_gpu_tflops(inp) * _eta_tp_for_report(inp),
                 "D": bandwidth,
                 "E": WEB_ROW_NOTE,
             },
@@ -223,7 +234,7 @@ class ReportGenerator:
                 "D": inp.layers_L,
                 "E": inp.hidden_size_H,
                 "F": inp.num_attention_heads,
-                "G": inp.num_kv_heads,
+                "G": inp.num_kv_heads or inp.num_attention_heads,
                 "H": head_dim,
                 "I": _architecture_label(inp),
                 "J": inp.max_context_window_TSmax,
@@ -279,12 +290,12 @@ class ReportGenerator:
 
     @staticmethod
     def _write_api_result(wb: openpyxl.Workbook, inp: SizingInput) -> None:
-        """Лист «Итог API»: результат после §7.3 (объект SLA, t_tools) и §8 (подбор под SLA).
+        """Лист «Итог API»: тот же предельный батч, что считают формулы книги.
 
-        Формулы листов Sizing/Iterations считают §6.4 без подбора под SLA и проверяют
-        SLA вызова. Итог для бюджета (AI-MET-04.02 п. 6.1.1) — значения этого листа.
+        Формулы листа Sizing повторяют расчёт сервиса. Этот лист фиксирует итог
+        сервиса рядом с формулами, включая статусы и пояснения.
         """
-        from services.sizing_service import run_sizing
+        from services.sizing_service import MISSING_INPUT_LABELS, run_sizing
 
         try:
             r = run_sizing(inp)
@@ -292,32 +303,127 @@ class ReportGenerator:
             logger.warning("Итог API не рассчитан: %s", exc)
             return
         ws = wb["Итог API"] if "Итог API" in wb.sheetnames else wb.create_sheet("Итог API")
+        constraint_labels = {
+            "memory": "память под KV-кэш",
+            "prefill": "загрузка prefill",
+            "session_rate": "частота запросов сессии",
+            "sla": "SLA",
+        }
+        calc, nom = r.state_calc, r.state_nom
         rows = [
-            ("Итог API после подбора под SLA (§8) — используется для бюджета", None, None),
+            ("Итог расчёта по предельному батчу — используется для бюджета", None, None),
             (
-                "Формулы листа Sizing считают §6.4 без подбора под SLA и проверяют SLA одного вызова; "
-                "при расхождении действует этот лист.",
+                "Лист Sizing считает тот же предельный батч. Здесь — итог сервиса, статусы и пояснения.",
                 None,
                 None,
             ),
             (None, None, None),
             ("Величина", "Значение", "Пояснение"),
-            ("Servers_final", r.servers_final, "Итоговое число серверов (§8)"),
+            ("Servers_final", r.servers_final, "Итоговое число серверов"),
+            ("Серверов по вычислениям", r.servers_by_compute, "Пусто — не рассчитано"),
+            ("Серверов по памяти", r.servers_by_memory, ""),
             (
-                "Servers^* до подбора",
-                r.servers_before_sla_fit,
-                "Решение итераций §6.4 = Sizing!D67",
+                "Предельный батч b_lim",
+                r.b_lim,
+                "Наибольшее среднее число других вызовов в работе на экземпляре",
             ),
-            ("Подбор под SLA", r.sla_fit_status, "not_required | fitted | unreachable | disabled"),
-            ("BS_real", r.BS_real, "В итоговом состоянии"),
-            ("e2eLatency_load, с", r.e2e_latency_load, "Один LLM-вызов"),
+            (
+                "Ограничение батча",
+                constraint_labels.get(r.b_lim_constraint or "", r.b_lim_constraint),
+                "Что задаёт предельный батч",
+            ),
+            (
+                "Запас δ",
+                r.delta,
+                "Запас до ограничения; при δ < 0,1 результат чувствителен к входам",
+            ),
+            (
+                "Серверов без этого ограничения",
+                r.servers_unconstrained,
+                "Справочно, при чувствительном результате",
+            ),
+            ("Верхняя граница серверов", r.servers_cap, "Только при синхронном ожидании"),
+            (
+                "Максимальная частота запросов сессии R_max, 1/с",
+                r.r_max,
+                "При противоречивом входе",
+            ),
+            ("BW экземпляра, ГБ/с", r.bw_inst_gbs_used, "BW_GPU · GPU_TP · η_TP^bw"),
+            ("η_TP^bw", r.eta_tp_bw_used, "Ориентировочное значение, до калибровки на стенде"),
+            (
+                "Рабочий батч, расчётное состояние",
+                calc.bs_real if calc else None,
+                "С запасом K_SLA",
+            ),
+            (
+                "Рабочий батч, номинальное состояние",
+                nom.bs_real if nom else None,
+                "Без запаса K_SLA",
+            ),
+            ("e2eLatency_load, с", r.e2e_latency_load, "Один LLM-вызов, расчётное состояние"),
             ("t_tools, с", inp.t_tools_request, "Время вне LLM на запрос"),
             ("e2eLatency_request, с", r.e2e_latency_request, "K_calls · e2eLatency_load + t_tools"),
-            ("Объект e2e-SLA", r.e2e_sla_scope, "call | request (§7.3)"),
+            ("Объект e2e-SLA", r.e2e_sla_scope, "call | request"),
             ("SLA выполнен", r.sla_passed, ""),
-            ("q", r.session_load_q, "Самосогласованность нагрузки сессии, допустимо ≤ 1 (§6.4)"),
-            ("Статус результата", r.sizing_status, "ok | input_inconsistent | sla_unreachable"),
+            ("q", r.session_load_q, "Доля цикла сессии под запросом, допустимо ≤ 1 (только sync)"),
+            ("Статус результата", r.sizing_status, "Главный статус"),
+            (
+                "Все статусы",
+                ", ".join(r.status_flags) if r.status_flags else "нет",
+                "ok | input_inconsistent | low_instance_memory | sla_unreachable | "
+                "frequency_margin_unreachable | result_sensitive",
+            ),
+            (
+                "Неполные данные",
+                ", ".join(MISSING_INPUT_LABELS.get(m, m) for m in r.missing_inputs)
+                if r.missing_inputs
+                else "нет",
+                "Отсутствующие физические входы; при неполных данных результат не для бюджета",
+            ),
+            ("MRT, токены", r.mrt_effective, r.mrt_note),
+            (None, None, None),
+            ("Допущения расчёта", None, None),
+            _sla_target_row(r),
+            (
+                "K_SLA",
+                inp.sla_reserve_KSLA,
+                _ksla_note(inp),
+            ),
+            (
+                "Ряд коэффициентов (Е.5)",
+                r.calibration_profile_used,
+                r.calibration_source,
+            ),
+            *_coefficient_rows(r),
+            ("η_TP", r.eta_tp_used, r.eta_tp_note),
+            ("Запросы пользователей, RPM", r.peak_user_rpm, "S_sim · R · K_SLA · 60 (§9)"),
+            (
+                "Обращения к модели, LLM RPM",
+                r.peak_rpm,
+                "S_sim · P_par · R · K_calls · K_SLA · 60 (§9)",
+            ),
+            (
+                "Поля по умолчанию",
+                len(r.methodology_default_fields or []),
+                "; ".join(r.methodology_default_fields or [])
+                or "нет — все поля профиля нагрузки заданы",
+            ),
         ]
+        if r.mrt_sensitivity:
+            rows.append(
+                (
+                    "Чувствительность к MRT",
+                    None,
+                    "Servers_final при 25 / 50 / 100 % лимита: "
+                    + " / ".join(
+                        _sensitivity_cell(r.mrt_sensitivity, r.mrt_sensitivity_status, k)
+                        for k in ("25", "50", "100")
+                    )
+                    + " (справка, на статус не влияет)",
+                )
+            )
+        for note in r.input_warnings:
+            rows.append(("Допущение / предупреждение", None, note))
         for i, row in enumerate(rows, start=1):
             for j, v in enumerate(row, start=1):
                 if v is not None:
@@ -332,6 +438,76 @@ class ReportGenerator:
         return f"sizing_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
 
 
+def _sensitivity_cell(servers: dict[str, int], statuses: Optional[dict[str, str]], key: str) -> str:
+    """One MRT-sensitivity point: servers, plus the status when it is not ok."""
+    if key not in servers:
+        return "—"
+    status = (statuses or {}).get(key, "ok")
+    return f"{servers[key]}" if status == "ok" else f"{servers[key]} ({status})"
+
+
+_COEFFICIENT_LABELS = (
+    ("eta_prefill", "η_pf"),
+    ("eta_decode", "η_dec"),
+    ("eta_mem", "η_mem"),
+    ("saturation_coeff_C", "C"),
+    ("t_overhead", "T_overhead, с"),
+)
+
+
+def _coefficient_rows(r: Any) -> list[tuple[Any, Any, Any]]:
+    coefficients = r.calibration_coefficients or {}
+    overrides = set(r.calibration_overrides or [])
+    return [
+        (
+            label,
+            coefficients.get(name),
+            "задано явно" if name in overrides else f"ряд {r.calibration_profile_used}",
+        )
+        for name, label in _COEFFICIENT_LABELS
+    ]
+
+
+def _ksla_note(inp: SizingInput) -> str:
+    """K_SLA is the only reserve; above 1.25 it needs a reason."""
+    if inp.sla_reserve_justification:
+        return f"Обоснование: {inp.sla_reserve_justification}"
+    if inp.sla_reserve_KSLA > 1.25:
+        return "Больше 1,25 без обоснования — укажите причину (резкие пики, пилот без данных)"
+    return "Единственный общий запас (§6.4), значение по умолчанию 1,25"
+
+
+def _fmt_seconds(value: Any) -> str:
+    return "—" if value is None else f"{float(value):.3f} с"
+
+
+def _sla_target_row(r: Any) -> tuple[Any, Any, Any]:
+    """an absent SLA target is stated, with the computed latencies."""
+    if r.ttft_sla_target is None and r.e2e_latency_sla_target is None:
+        return (
+            "Цель SLA",
+            "не задана",
+            "Проверка не выполнялась. Расчётные TTFT "
+            f"{_fmt_seconds(r.ttft_analyt)}, e2eLatency {_fmt_seconds(r.e2e_latency_load)}",
+        )
+    return ("Цель SLA", "задана", f"TTFT {r.ttft_sla_target}, e2e {r.e2e_latency_sla_target}")
+
+
+def _eta_tp_for_report(inp: SizingInput) -> float:
+    """η_TP folded into the GPU TFLOPS of the workbook.
+
+    The template has no η_TP cell; the API applies η_TP to both compute
+    branches, which is the same as scaling peak TFLOPS. Applied only when the
+    TP group spans more than one GPU, exactly as in ``run_sizing``.
+    """
+    from services.sizing_service import run_sizing
+
+    try:
+        return float(run_sizing(inp).eta_tp_used or 1.0)
+    except Exception:  # noqa: BLE001 — the API sheet reports the real error
+        return 1.0
+
+
 def _architecture_label(inp: SizingInput) -> str:
     """Informational architecture tag in the Reference sheet's convention (e.g. "MoE/GQA")."""
     is_moe = (inp.n_experts or 0) > 1 or (
@@ -339,7 +515,7 @@ def _architecture_label(inp: SizingInput) -> str:
     )
     if (inp.kv_lora_rank or 0) > 0:
         attention = "MLA"
-    elif inp.num_kv_heads < inp.num_attention_heads:
+    elif (inp.num_kv_heads or inp.num_attention_heads) < inp.num_attention_heads:
         attention = "GQA"
     else:
         attention = "MHA"

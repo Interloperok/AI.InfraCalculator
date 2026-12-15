@@ -177,7 +177,7 @@ const ru = {
   "results.gateway.title": "Квоты для шлюза",
   "results.gateway.subtitle": "Для LiteLLM / shared vLLM",
   "results.gateway.peakRpmTooltip":
-    "Сколько вызовов модели в минуту шлюз получает на пике. Используйте как потолок rate-limit на шлюзе инференса (например, LiteLLM rpm, NGINX limit_req). Строка «устойчивый» ниже — среднее значение без SLA-запаса.",
+    "Сколько вызовов модели в минуту шлюз получает на пике. Используйте как потолок rate-limit на шлюзе инференса (например, LiteLLM rpm, NGINX limit_req). Строка «устойчивый» ниже — среднее значение без SLA-запаса. Это обращения к модели (с учётом P_par и K_calls), не запросы пользователей — оба числа есть в блоке «Допущения расчёта».",
   "results.gateway.peakTpmTooltip":
     "Суммарный поток токенов в минуту (вход — promt + ответ модели) через шлюз на пике. Это то, что считают биллинг и токеновые квоты на тенанта. Используйте для tpm-лимита на шлюзе.",
   "results.gateway.tpmSplitTooltip":
@@ -190,7 +190,7 @@ const ru = {
     "Сколько вызовов в минуту приходит на LLM-этап на пике — один вызов на страницу. Используйте как потолок rate-limit для LLM-пула на шлюзе.",
   "results.gateway.llmPeakTpmTooltip":
     "Суммарный поток токенов в минуту на LLM-пуле на пике (system prompt + распознанный текст + JSON-ответ модели). Используйте для tpm-лимита LLM-пула.",
-  "results.gateway.peakRpm": "Пиковый RPM",
+  "results.gateway.peakRpm": "Пиковый LLM RPM",
   "results.gateway.peakTpm": "Пиковый TPM",
   "results.gateway.tpmSplit": "TPM (вход/выход)",
   "results.gateway.maxParallel": "Макс. одновр.",
@@ -242,7 +242,7 @@ const ru = {
   "form.badge.unreachable": "(HF недоступен)",
   "form.input.totalUsers": "Всего пользователей",
   "form.input.totalUsersTooltip":
-    "Общее число внутренних пользователей, которые могут обратиться к сервису. Можно ввести значение выше максимума слайдера вручную.",
+    "Общее число внутренних пользователей, которые могут обратиться к сервису. Можно ввести значение выше максимума слайдера вручную. Внешние пользователи (API) используют общий профиль запросов; если профиль другой — делайте отдельный расчёт.",
   "form.input.auto": "авто",
 
   // ── VLM / OCR specific ───────────────────────────────────────────────
@@ -426,11 +426,11 @@ const ru = {
   "ocrForm.throughputGpu": "Пропускная способность OCR на GPU",
   "ocrForm.empirical": "эмпирически",
   "ocrForm.poolUtilisation": "Утилизация OCR-пула (η_OCR)",
-  "ocrForm.poolUtilHint": "0.7-0.85",
+  "ocrForm.poolUtilHint": "0,78 — середина диапазона, допущение до замера",
   "ocrForm.throughputCore": "Пропускная способность OCR на ядро",
   "ocrForm.cpuCores": "CPU-ядер на OCR",
   "ocrForm.handoff": "Накладные расходы передачи",
-  "ocrForm.handoffHint": "Передача OCR → LLM",
+  "ocrForm.handoffHint": "0,01–0,03 с между сервисами; 0 — OCR и модель в одном процессе",
   "ocrForm.textProfile": "Текстовый профиль OCR",
   "ocrForm.charsPerPage": "Символов на страницу",
   "ocrForm.charsPerToken": "Символов на токен",
@@ -645,6 +645,113 @@ const ru = {
   "form.validate.gpusPerServer": "Число GPU на сервер должно быть не меньше 1.",
   "form.validate.activeExceedsTotal":
     "Активные параметры (MoE) не могут превышать общее число параметров. Проверьте значения в разделе Model Architecture.",
+  "form.validate.reasoningLimit":
+    "Рассуждения включены: укажите лимит токенов рассуждений (MRT_max) или среднее по замеру.",
+  "form.reasoning.label": "Рассуждения (reasoning)",
+  "form.reasoning.tooltip":
+    "h_think. Выкл — модель не рассуждает, MRT = 0. Вкл — укажите лимит токенов рассуждений из конфигурации модели/движка; без замера берётся 50 % лимита (допущение методики, указывается в отчёте), при наличии замера — среднее фактическое.",
+  "form.reasoning.off": "Выкл",
+  "form.reasoning.on": "Вкл",
+  "form.reasoning.limit": "Лимит рассуждений (MRT_max)",
+  "form.reasoning.limitTooltip":
+    "Максимум токенов рассуждений на вызов из конфигурации (например, thinking budget / max reasoning tokens).",
+  "form.reasoning.measured": "Среднее фактическое MRT (замер, необязательно)",
+  "form.reasoning.measuredTooltip":
+    "Среднее число токенов рассуждений на вызов по замеру: Avg Output Tokens − A. Если 0 — берётся 50 % лимита.",
+  "form.reasoning.noteOff": "MRT = 0 (рассуждения выключены)",
+  "form.reasoning.noteAssumed": "MRT = {mrt} (допущение: 50 % лимита {limit}, без замера)",
+  "form.reasoning.noteMeasured": "MRT = {mrt} (по замеру)",
+  "form.reasoning.noteNeedLimit": "Укажите лимит рассуждений или среднее по замеру",
+  "results.mrt.title": "Рассуждения (MRT)",
+  "results.mrt.status.sla_unreachable": "SLA недостижим",
+  "results.mrt.status.input_inconsistent": "q > 1",
+  "results.mrt.sensitivity":
+    "Чувствительность: серверов при 25 / 50 / 100 % лимита — {s25} / {s50} / {s100}. Справка, на статус не влияет.",
+  "form.hint.adoption":
+    "K_pen — доля пользователей сегмента, которые пользуются продуктом (по плану внедрения или эмпирике). 0,1 = 10 %.",
+  "form.hint.concurrency":
+    "K_sim — доля активных пользователей, которые ведут диалог в пиковый период. Как часто они отправляют запросы, задаётся через Request Rate (R), поэтому «доля нажавших Enter в одну секунду» сюда не подходит. Пример: 3 000 × 0,4 × 0,1 × 2 = 240 сессий; при R = 1/30 с⁻¹ → 8 запросов/с.",
+  "form.hint.sessionsJ":
+    "J — сколько диалогов одновременно ведёт один активный пользователь. Как определить: из сценария использования; уточнить — по журналу шлюза. 1 — допущение методики.",
+  "form.hint.requestRate":
+    "R — запросов пользователя в секунду на одну сессию, без учёта K_calls: калькулятор умножит на K_calls сам. Как определить: из сценария (1 запрос в 50 с ≈ 0,02); уточнить — по журналу шлюза. 0,02 — допущение методики.",
+  "form.hint.ksla":
+    "K_SLA — единственный общий запас (§6.4). По умолчанию 1,25; больше — с обоснованием, оно попадёт в отчёт (резкие пики, пилот без данных). Других множителей запаса поверх не добавляйте.",
+  "form.input.kslaJustification": "Обоснование K_SLA > 1,25",
+  "form.input.kslaJustificationPlaceholder": "например: резкие пики, пилот без данных",
+  "form.hint.sp":
+    "Токенов в системном промпте. Как определить: токенизатором целевой модели по тексту промпта; уточнить — prompt_tokens в журнале шлюза. 1000 — допущение методики.",
+  "form.hint.prp":
+    "Средний запрос пользователя, токенов. Как определить: по образцам запросов (в среднем 500 символов ≈ 200 токенов; точнее — токенизатором целевой модели); уточнить — prompt_tokens в журнале шлюза. 200 — допущение методики.",
+  "form.hint.answer":
+    "Средний ответ модели, токенов. Как определить: по формату и образцам ответа (в среднем 900 символов ≈ 400 токенов; точнее — токенизатором целевой модели); уточнить — completion_tokens в журнале шлюза. 400 — допущение методики.",
+  "form.hint.dialogTurns":
+    "N_prp — сообщений пользователя в диалоге. Как определить: из сценария; уточнить — трассировкой сессий. 5 — допущение методики.",
+  "results.sla.notSet": "SLA не задан, не проверялся",
+  "results.sla.notSetDetail":
+    "Цель SLA не задана — проверка не выполнялась. Ниже — расчётные TTFT и e2e.",
+  "results.assumptions.title": "Допущения расчёта",
+  "results.assumptions.bsReal": "BS_real — вызовы в работе",
+  "results.assumptions.bsRealNote":
+    "Среднее число других вызовов в работе, которые застаёт новый вызов, а не число открытых сессий",
+  "results.assumptions.userRpm": "Запросы пользователей, RPM",
+  "results.assumptions.llmRpm": "Обращения к модели, LLM RPM",
+  "results.assumptions.rpmNote": "LLM RPM = запросы пользователей × P_par × K_calls",
+  "results.assumptions.etaTp": "η_TP",
+  "results.assumptions.calibration": "Коэффициенты, ряд {profile}",
+  "results.assumptions.overrides": "заданы явно: {list}",
+  "results.assumptions.defaults": "Поля по умолчанию (допущения методики)",
+  "results.assumptions.noDefaults": "нет — все поля профиля нагрузки заданы",
+  "results.representativeClass": "Класс-образец для смешанного потока",
+  "form.validate.numKvHeads":
+    "Укажите число KV-голов (N_kv) в разделе KV-Cache: num_key_value_heads из config.json модели (у MHA — num_attention_heads). Значения по умолчанию нет.",
+  "form.numKvHeads.tooltip":
+    "Число голов KV-кэша (N_kv, config.json: num_key_value_heads). Для GQA/MQA меньше числа голов внимания (например, 8 у Llama-2 70B). Заполняется при выборе модели; значения по умолчанию нет — N_kv линейно определяет KV-кэш.",
+  "form.bw.label": "Memory Bandwidth (BW_GPU)",
+  "form.bw.tooltip":
+    "Пропускная способность памяти одного GPU, ГБ/с (паспорт GPU или табл. Е.7). Обязательный вход: без неё decode и prefill по памяти не считаются, результат получает статус «неполные данные, не для бюджета». Заполняется при выборе GPU из каталога.",
+  "form.bw.missing":
+    "BW_GPU не задана: результат будет со статусом «неполные данные, не для бюджета». Выберите GPU из каталога или введите значение из паспорта.",
+  "results.status.incomplete_data": "Неполные данные, не для бюджета",
+  "results.status.incomplete_data.detail":
+    "Не задано: {fields}. Для незаданного взято значение по умолчанию; оценка предварительная и не для бюджета.",
+  "results.missingInput.bw_gpu_gbs": "пропускная способность памяти GPU (BW_GPU)",
+  "results.missingInput.interconnect":
+    "тип интерконнекта GPU (нужен, если в TP-группе больше одной GPU и η_TP или η_TP^bw не заданы)",
+  "results.status.input_inconsistent": "Входные данные противоречивы",
+  "results.status.input_inconsistent.detail":
+    "Сессия не успевает обработать свои запросы: проверьте R, K_calls и задержку.",
+  "results.status.low_instance_memory": "Мало памяти на экземпляр",
+  "results.status.low_instance_memory.detail":
+    "После размещения весов модели почти не остаётся памяти под сессии: батч на экземпляр практически равен нулю. Увеличьте память GPU, число GPU на экземпляр или уменьшите контекст.",
+  "results.status.sla_unreachable": "SLA недостижим",
+  "results.status.sla_unreachable.detail": "Цель SLA не достигается даже при добавлении серверов.",
+  "results.status.frequency_margin_unreachable": "Запас по частоте недостижим",
+  "results.status.frequency_margin_unreachable.detail":
+    "Требуемый запас по частоте запросов сессии недостижим на этой конфигурации; расчёт выполнен по номинальной частоте.",
+  "results.status.result_sensitive": "Результат чувствителен к входам",
+  "results.status.result_sensitive.detail":
+    "Небольшое изменение входов (запас δ = {delta}) заметно меняет число серверов. Используйте результат как оценку и проверьте входные данные.",
+  "results.constraint.memory": "Память",
+  "results.constraint.prefill": "Пропускная способность prefill",
+  "results.constraint.session_rate": "Частота запросов сессии",
+  "results.constraint.sla": "SLA",
+  "results.detailed.bLim": "Предельный батч (b_lim)",
+  "results.detailed.bLimConstraint": "Что ограничивает батч",
+  "results.detailed.delta": "Запас δ",
+  "results.detailed.serversCap": "Серверов по потоку сессий",
+  "results.detailed.serversUnconstrained": "Серверов без ограничения (справочно)",
+  "results.state.calc": "Расчётное состояние",
+  "results.state.nom": "Номинальное состояние",
+  "results.state.upperBound": "верхняя оценка",
+  "results.state.batch": "Батч в работе",
+  "results.state.rhoPf": "Загрузка prefill (ρ)",
+  "results.state.ttft": "TTFT",
+  "results.state.e2e": "e2e-задержка",
+  "results.state.q": "Загрузка сессии (q)",
+  "results.state.notApplicable": "не применяется",
+  "results.status.warnings": "Допущения и предупреждения",
+  "results.sla.blocked": "SLA не проверен: неполные данные",
 
   // ── Errors / loading ─────────────────────────────────────────────────
   "error.title": "Ошибка",

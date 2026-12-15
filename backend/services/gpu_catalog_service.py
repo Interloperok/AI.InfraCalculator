@@ -327,6 +327,7 @@ def load_gpu_catalog_for_optimize(
                 "name": full_name,
                 "memory_gb": memory_gb,
                 "tflops": tflops,
+                "memory_bandwidth_gbs": _bandwidth_or_none(gpu_info),
                 "vendor": vendor,
                 "price_usd": price_from_gpu_entry(gpu_info),
             }
@@ -458,6 +459,7 @@ def list_gpus(
                 full_name=full_name,
                 tdp_watts=tdp_str,
                 tflops=extract_gpu_tflops(gpu_info) or None,
+                memory_bandwidth_gbs=_bandwidth_or_none(gpu_info),
                 price_usd=price_usd,
             )
         )
@@ -475,6 +477,16 @@ def list_gpus(
         has_next=end < total,
         has_prev=page > 1,
     )
+
+
+def _bandwidth_or_none(gpu_info: dict) -> Optional[float]:
+    """BW_GPU (GB/s) from a catalog row, None when absent or non-numeric."""
+    bw = gpu_info.get("memory_bandwidth_gbs")
+    try:
+        value = float(bw) if bw is not None else None
+    except TypeError, ValueError:
+        return None
+    return value if value and value > 0 else None
 
 
 def get_gpu_details(gpu_id: str) -> GPUInfo:
@@ -511,6 +523,7 @@ def get_gpu_details(gpu_id: str) -> GPUInfo:
         full_name=full_name,
         tdp_watts=tdp_str,
         tflops=extract_gpu_tflops(gpu_info) or None,
+        memory_bandwidth_gbs=_bandwidth_or_none(gpu_info),
         price_usd=price_usd,
     )
 
