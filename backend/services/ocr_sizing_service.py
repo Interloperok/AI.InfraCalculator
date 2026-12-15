@@ -5,7 +5,7 @@ import math
 from core.sizing_math import (
     calc_FPS,
     calc_S_TP,
-    calc_batch_x_lim,
+    calc_batch_x_lim_at,
     calc_demand_pool,
     calc_factor_class,
     calc_gpus_per_instance,
@@ -254,6 +254,9 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
         )
 
     t_page_llm_at_bs_max: float | None = None
+    x_lim_llm: float | None = None
+    bs_at_x_lim_llm: int | None = None
+    n_repl_llm_batch: int | None = None
     n_gpu_ocr_batch: int | None = None
     n_gpu_llm_batch: int | None = None
     n_gpu_total_batch: int | None = None
@@ -330,19 +333,21 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
             th_pf, _ = select_th_prefill(th_pf_compute_branch, th_pf_mem)
             return th_pf
 
-        page_rates: list[float] = []
+        indexed_rates: list[tuple[int, float]] = []
         t_at_max = float("inf")
         for n in range(1, bs_max + 1):
             t_n = t_page_at(n)
             if n == bs_max:
                 t_at_max = t_n
-            page_rates.append(
-                calc_replica_page_rate(n, t_n, th_pf_instance_at(n - 1), sl_pf_llm_eff)
+            indexed_rates.append(
+                (n, calc_replica_page_rate(n, t_n, th_pf_instance_at(n - 1), sl_pf_llm_eff))
             )
-        x_lim = calc_batch_x_lim(page_rates)
+        x_lim, n_at_x_lim = calc_batch_x_lim_at(indexed_rates)
         if math.isfinite(t_at_max):
             t_page_llm_at_bs_max = t_at_max
-        if x_lim > 0:
+        if x_lim > 0 and n_at_x_lim is not None:
+            x_lim_llm = x_lim
+            bs_at_x_lim_llm = n_at_x_lim
             t_page_arg = t_at_max if math.isfinite(t_at_max) else 0.0
             n_llm_raw = calc_n_gpu_batch(
                 D_used,
@@ -354,6 +359,8 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
                 pages_per_sec_per_replica=x_lim,
             )
             n_gpu_llm_batch = None if n_llm_raw is math.inf else int(n_llm_raw)
+            if n_gpu_llm_batch is not None and GPUcount_z > 0:
+                n_repl_llm_batch = n_gpu_llm_batch // GPUcount_z
             # Window check on the LLM-stage online pool (the stage that
             # dominates page time), using the same replica page rate.
             window_ok = calc_window_sufficient(
@@ -516,6 +523,9 @@ def run_ocr_sizing(inp: OCRSizingInput) -> OCRSizingOutput:
             if t_page_llm_at_bs_max is not None and t_page_llm_at_bs_max != float("inf")
             else None
         ),
+        x_lim_llm=round(x_lim_llm, 4) if x_lim_llm is not None else None,
+        bs_at_x_lim_llm=bs_at_x_lim_llm,
+        n_repl_llm_batch=n_repl_llm_batch,
         n_gpu_ocr_batch=n_gpu_ocr_batch,
         n_gpu_llm_batch=n_gpu_llm_batch,
         n_gpu_total_batch=n_gpu_total_batch,

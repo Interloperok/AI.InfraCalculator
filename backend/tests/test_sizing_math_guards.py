@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from core.sizing_math import (
     calc_Cmodel,
     calc_S_TP,
@@ -1159,9 +1161,24 @@ class TestBatchModeFunctions:
         from core.sizing_math import calc_n_gpu_batch
 
         assert (
-            calc_n_gpu_batch(d_pages=1000, t_page_at_bs_max=30.0, w_seconds=28800, eta_batch=0.9)
+            calc_n_gpu_batch(
+                d_pages=1000,
+                t_page_at_bs_max=30.0,
+                w_seconds=28800,
+                eta_batch=0.9,
+                bs_max=1,
+                gpus_per_replica=1,
+            )
             == 2
         )
+
+    def test_n_gpu_batch_requires_batch_and_gpus(self) -> None:
+        from core.sizing_math import calc_n_gpu_batch, calc_window_sufficient
+
+        with pytest.raises(TypeError):
+            calc_n_gpu_batch(1000, 30.0, 28800, 0.9)  # type: ignore[call-arg]
+        with pytest.raises(TypeError):
+            calc_window_sufficient(28800, 1000, 30.0, 10, 0.9)  # type: ignore[call-arg]
 
     def test_n_gpu_batch_simple_form_divides_by_batch(self) -> None:
         # X = BS_max / t_page. ⌈100000 · 34.1051 / (28 · 28800 · 0.9)⌉ = ⌈4.699⌉ = 5
@@ -1225,18 +1242,30 @@ class TestBatchModeFunctions:
         assert calc_replica_page_rate(4, float("inf"), 10.0, 50.0) == 0.0
         assert calc_batch_x_lim([0.2, 0.5, 0.4]) == 0.5
         assert calc_batch_x_lim([]) == 0.0
+        from core.sizing_math import calc_batch_x_lim_at
+
+        # Equal rates keep the smaller concurrency.
+        assert calc_batch_x_lim_at([(4, 0.5), (8, 0.5), (2, 0.2)]) == (0.5, 4)
 
     def test_n_gpu_batch_zero_gpus_per_replica_returns_inf(self) -> None:
         import math
         from core.sizing_math import calc_n_gpu_batch
 
-        assert calc_n_gpu_batch(1000, 30.0, 28800, 0.9, gpus_per_replica=0) is math.inf
+        assert calc_n_gpu_batch(1000, 30.0, 28800, 0.9, bs_max=1, gpus_per_replica=0) is math.inf
 
     def test_n_gpu_batch_zero_demand_returns_zero(self) -> None:
         from core.sizing_math import calc_n_gpu_batch
 
         assert (
-            calc_n_gpu_batch(d_pages=0, t_page_at_bs_max=30.0, w_seconds=28800, eta_batch=0.9) == 0
+            calc_n_gpu_batch(
+                d_pages=0,
+                t_page_at_bs_max=30.0,
+                w_seconds=28800,
+                eta_batch=0.9,
+                bs_max=1,
+                gpus_per_replica=1,
+            )
+            == 0
         )
 
     def test_n_gpu_batch_inf_t_page_returns_inf(self) -> None:
@@ -1245,7 +1274,12 @@ class TestBatchModeFunctions:
 
         assert (
             calc_n_gpu_batch(
-                d_pages=1000, t_page_at_bs_max=float("inf"), w_seconds=28800, eta_batch=0.9
+                d_pages=1000,
+                t_page_at_bs_max=float("inf"),
+                w_seconds=28800,
+                eta_batch=0.9,
+                bs_max=1,
+                gpus_per_replica=1,
             )
             is math.inf
         )
@@ -1253,60 +1287,79 @@ class TestBatchModeFunctions:
     def test_n_gpu_batch_grows_with_demand(self) -> None:
         from core.sizing_math import calc_n_gpu_batch
 
-        small = calc_n_gpu_batch(1000, 30.0, 28800, 0.9)
-        big = calc_n_gpu_batch(100000, 30.0, 28800, 0.9)
+        small = calc_n_gpu_batch(1000, 30.0, 28800, 0.9, bs_max=1, gpus_per_replica=1)
+        big = calc_n_gpu_batch(100000, 30.0, 28800, 0.9, bs_max=1, gpus_per_replica=1)
         assert big > small
 
     def test_n_gpu_batch_drops_with_longer_window(self) -> None:
         from core.sizing_math import calc_n_gpu_batch
 
-        short = calc_n_gpu_batch(1000, 30.0, 3600, 0.9)
-        long = calc_n_gpu_batch(1000, 30.0, 28800, 0.9)
+        short = calc_n_gpu_batch(1000, 30.0, 3600, 0.9, bs_max=1, gpus_per_replica=1)
+        long = calc_n_gpu_batch(1000, 30.0, 28800, 0.9, bs_max=1, gpus_per_replica=1)
         assert long < short
 
     def test_n_gpu_batch_drops_with_higher_eta(self) -> None:
         from core.sizing_math import calc_n_gpu_batch
 
-        loose = calc_n_gpu_batch(1000, 30.0, 28800, 0.85)
-        tight = calc_n_gpu_batch(1000, 30.0, 28800, 0.95)
+        loose = calc_n_gpu_batch(1000, 30.0, 28800, 0.85, bs_max=1, gpus_per_replica=1)
+        tight = calc_n_gpu_batch(1000, 30.0, 28800, 0.95, bs_max=1, gpus_per_replica=1)
         assert tight <= loose  # higher η → fewer GPUs (or equal due to ceiling)
 
     def test_window_sufficient_true_when_capacity_exceeds_demand(self) -> None:
         from core.sizing_math import calc_window_sufficient
 
         # One page, one GPU: 1000 · 30 / (10 · 0.9) = 3333s; 28800 > 3333 → True
-        assert calc_window_sufficient(28800, 1000, 30.0, 10, 0.9) is True
+        assert (
+            calc_window_sufficient(28800, 1000, 30.0, 10, 0.9, bs_max=1, gpus_per_replica=1) is True
+        )
 
     def test_window_sufficient_false_when_capacity_short(self) -> None:
         from core.sizing_math import calc_window_sufficient
 
         # 100000 · 30 / (1 · 0.9) = 3333333s required; 3600 << that → False
-        assert calc_window_sufficient(3600, 100000, 30.0, 1, 0.9) is False
+        assert (
+            calc_window_sufficient(3600, 100000, 30.0, 1, 0.9, bs_max=1, gpus_per_replica=1)
+            is False
+        )
 
     def test_window_uses_batch_and_gpus_per_replica(self) -> None:
         from core.sizing_math import calc_window_sufficient
 
         # X = 10 / 10 = 1 page/s. 5 GPUs, 1 per replica → 5 replicas.
         # Required = 100 / (5 · 1 · 1) = 20s.
-        assert calc_window_sufficient(20, 100, 10.0, 5, 1.0, bs_max=10) is True
-        assert calc_window_sufficient(19, 100, 10.0, 5, 1.0, bs_max=10) is False
+        assert calc_window_sufficient(20, 100, 10.0, 5, 1.0, bs_max=10, gpus_per_replica=1) is True
+        assert calc_window_sufficient(19, 100, 10.0, 5, 1.0, bs_max=10, gpus_per_replica=1) is False
         # Two GPUs per replica: 5 GPUs are 2.5 replicas, required = 40s.
         assert calc_window_sufficient(20, 100, 10.0, 5, 1.0, bs_max=10, gpus_per_replica=2) is False
         # Prefill ceiling halves the page rate, so 20s is no longer enough.
         assert (
-            calc_window_sufficient(20, 100, 10.0, 5, 1.0, bs_max=10, pages_per_sec_per_replica=0.5)
+            calc_window_sufficient(
+                20,
+                100,
+                10.0,
+                5,
+                1.0,
+                bs_max=10,
+                gpus_per_replica=1,
+                pages_per_sec_per_replica=0.5,
+            )
             is False
         )
 
     def test_window_sufficient_false_on_zero_online(self) -> None:
         from core.sizing_math import calc_window_sufficient
 
-        assert calc_window_sufficient(28800, 1000, 30.0, 0, 0.9) is False
+        assert (
+            calc_window_sufficient(28800, 1000, 30.0, 0, 0.9, bs_max=1, gpus_per_replica=1) is False
+        )
 
     def test_window_sufficient_false_on_inf_t_page(self) -> None:
         from core.sizing_math import calc_window_sufficient
 
-        assert calc_window_sufficient(28800, 1000, float("inf"), 10, 0.9) is False
+        assert (
+            calc_window_sufficient(28800, 1000, float("inf"), 10, 0.9, bs_max=1, gpus_per_replica=1)
+            is False
+        )
 
 
 class TestMultiClassFunctions:

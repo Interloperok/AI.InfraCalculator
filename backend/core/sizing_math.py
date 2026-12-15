@@ -1137,13 +1137,25 @@ def calc_batch_x_lim(page_rates):
     X_lim = max over 1 ≤ n ≤ BS_max of ``calc_replica_page_rate``.
     Returns 0 when no concurrency can be served.
     """
-    best = 0.0
-    for rate in page_rates:
-        if rate is None or not math.isfinite(rate):
-            continue
-        if rate > best:
-            best = rate
+    best, _n = calc_batch_x_lim_at((i + 1, rate) for i, rate in enumerate(page_rates))
     return best
+
+
+def calc_batch_x_lim_at(indexed_rates):
+    """
+    Best pages/s of one replica and the concurrency where it is reached.
+
+    Accepts ``(n, page_rate)`` pairs. On a tie the smaller concurrency is kept.
+    Returns ``(0.0, None)`` when no concurrency can be served.
+    """
+    best = 0.0
+    best_n = None
+    for n, rate in indexed_rates:
+        if rate is None or not math.isfinite(rate) or rate <= best:
+            continue
+        best = rate
+        best_n = n
+    return best, best_n
 
 
 def _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica):
@@ -1173,14 +1185,17 @@ def calc_n_gpu_batch(
     t_page_at_bs_max,
     w_seconds,
     eta_batch,
-    bs_max=1,
-    gpus_per_replica=1,
+    bs_max,
+    gpus_per_replica,
     pages_per_sec_per_replica=None,
 ):
     """
     GPUs in a batch pool that must finish ``d_pages`` inside the window.
 
     N_GPU = gpus_per_replica · ⌈ D / (W · η_batch · X) ⌉
+
+    ``bs_max`` and ``gpus_per_replica`` are required. There is no default
+    that would size the pool as one page on one GPU.
 
     X is pages per second of one replica (see ``_batch_pages_per_replica``).
     GPUs are added in whole replicas: the ceiling is on the replica count,
@@ -1190,8 +1205,9 @@ def calc_n_gpu_batch(
 
     N_GPU = gpus_per_replica · ⌈ D · t_page(BS_max) / (BS_max · W · η_batch) ⌉
 
-    ``bs_max=1`` and ``gpus_per_replica=1`` recover a per-GPU page time
-    (the OCR pool, where ``t_page`` is already seconds per page per GPU).
+    A caller that really has one page on one GPU (the OCR pool, where
+    ``t_page`` is already seconds per page per GPU) passes ``bs_max=1``
+    and ``gpus_per_replica=1`` itself.
 
     Returns math.inf on invalid inputs (caller must detect) and 0 when
     there are no pages to process.
@@ -1213,8 +1229,8 @@ def calc_window_sufficient(
     t_page_at_bs_max,
     n_gpu_online,
     eta_batch,
-    bs_max=1,
-    gpus_per_replica=1,
+    bs_max,
+    gpus_per_replica,
     pages_per_sec_per_replica=None,
 ):
     """
@@ -1222,7 +1238,8 @@ def calc_window_sufficient(
 
     W ≥ D · gpus_per_replica / (N_GPU_online · X · η_batch)
 
-    X is the same pages/s per replica as in ``calc_n_gpu_batch``. With the
+    ``bs_max`` and ``gpus_per_replica`` are required, same as
+    ``calc_n_gpu_batch``. X is the same pages/s per replica. With the
     simple form X = BS_max / t_page(BS_max) this is
 
     W ≥ D · t_page(BS_max) · gpus_per_replica / (BS_max · N_GPU_online · η_batch)

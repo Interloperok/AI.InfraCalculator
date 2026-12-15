@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   14 GPUs now fit on 1 GPU (the online pool). The example volume is
   100 000 pages so the batch pool is still larger than online: 5 GPUs,
   and the 8-hour window is still too short for the single online GPU.
+- `t_page_*_at_bs_max` is the time of one page while `BS_max` pages are in
+  flight. The batch pool is sized from `x_lim_vlm` / `x_lim_llm` (pages per
+  second of one replica), not from that page time alone. The result also
+  reports the batch size at which that rate is reached and the number of
+  batch replicas.
+- `calc_n_gpu_batch` and `calc_window_sufficient` require `bs_max` and
+  `gpus_per_replica`. They no longer default to one page on one GPU.
 
 ### Changed
 

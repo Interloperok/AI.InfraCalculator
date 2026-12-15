@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 from core.sizing_math import (
-    calc_batch_x_lim,
+    calc_batch_x_lim_at,
     calc_demand_pool,
     calc_factor_class,
     calc_gpus_per_instance,
@@ -222,6 +222,9 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
         )
 
     t_page_at_bs_max: float | None = None
+    x_lim_vlm: float | None = None
+    bs_at_x_lim_vlm: int | None = None
+    n_repl_batch: int | None = None
     n_gpu_batch: int | None = None
     n_servers_batch: int | None = None
     n_gpu_total: int | None = None
@@ -284,19 +287,21 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
         # The prefill term is the ceiling when prefill is memory-bound.
         # When that ceiling does not bind and the page rate peaks at BS_max,
         # X_lim = BS_max / t_page(BS_max).
-        page_rates: list[float] = []
+        indexed_rates: list[tuple[int, float]] = []
         t_at_max = float("inf")
         for n in range(1, bs_max + 1):
             t_n = t_page_at(n)
             if n == bs_max:
                 t_at_max = t_n
-            page_rates.append(
-                calc_replica_page_rate(n, t_n, th_pf_instance_at(n - 1), sl_pf_vlm_eff)
+            indexed_rates.append(
+                (n, calc_replica_page_rate(n, t_n, th_pf_instance_at(n - 1), sl_pf_vlm_eff))
             )
-        x_lim = calc_batch_x_lim(page_rates)
+        x_lim, n_at_x_lim = calc_batch_x_lim_at(indexed_rates)
         if math.isfinite(t_at_max):
             t_page_at_bs_max = t_at_max
-        if x_lim > 0:
+        if x_lim > 0 and n_at_x_lim is not None:
+            x_lim_vlm = x_lim
+            bs_at_x_lim_vlm = n_at_x_lim
             t_page_arg = t_at_max if math.isfinite(t_at_max) else 0.0
             n_gpu_batch_raw = calc_n_gpu_batch(
                 D_used,
@@ -308,6 +313,8 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
                 pages_per_sec_per_replica=x_lim,
             )
             n_gpu_batch = None if n_gpu_batch_raw is math.inf else int(n_gpu_batch_raw)
+            if n_gpu_batch is not None and GPUcount_z > 0:
+                n_repl_batch = n_gpu_batch // GPUcount_z
             window_ok = calc_window_sufficient(
                 W_used,
                 D_used,
@@ -445,6 +452,9 @@ def run_vlm_sizing(inp: VLMSizingInput) -> VLMSizingOutput:
             if t_page_at_bs_max is not None and t_page_at_bs_max != float("inf")
             else None
         ),
+        x_lim_vlm=round(x_lim_vlm, 4) if x_lim_vlm is not None else None,
+        bs_at_x_lim_vlm=bs_at_x_lim_vlm,
+        n_repl_vlm_batch=n_repl_batch,
         n_gpu_vlm_batch=n_gpu_batch,
         n_servers_vlm_batch=n_servers_batch,
         n_gpu_vlm_total=n_gpu_total,

@@ -242,6 +242,9 @@ class TestOCRBatchMode:
     def test_no_batch_inputs_leaves_batch_fields_none(self):
         result = run_ocr_sizing(OCRSizingInput(**BASELINE_OCR_GPU))
         assert result.t_page_llm_at_bs_max is None
+        assert result.x_lim_llm is None
+        assert result.bs_at_x_lim_llm is None
+        assert result.n_repl_llm_batch is None
         assert result.n_gpu_llm_batch is None
         assert result.n_gpu_total_batch is None
         assert result.window_sufficient is None
@@ -305,7 +308,10 @@ class TestOCRBatchMode:
         }
         result = run_ocr_sizing(OCRSizingInput(**data))
         assert result.n_gpu_ocr_batch == 1
-        assert result.n_gpu_llm_batch == 1
+        assert result.n_repl_llm_batch == 1
+        assert result.n_gpu_llm_batch == result.n_repl_llm_batch * result.gpus_per_instance
+        assert result.bs_at_x_lim_llm == result.s_tp_z
+        assert result.x_lim_llm is not None
         assert result.n_gpu_total_batch == 2
         assert result.window_sufficient is True
 
