@@ -150,7 +150,7 @@ def test_calc_servers_by_compute_returns_inf_for_non_positive_server_throughput(
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# §6.1 H-7: Memory-bandwidth-bound decode (P1)
+# §6.1: Memory-bandwidth-bound decode (P1)
 # ═══════════════════════════════════════════════════════════════════════
 
 

@@ -137,7 +137,7 @@ class ReportGenerator:
         ws["D15"] = inp.system_prompt_tokens_SP
         ws["D16"] = inp.user_prompt_tokens_Prp
         ws["D17"] = inp.answer_tokens_A
-        # FLD-SZ-04: the effective MRT (off / measured / 50 % of the limit / direct).
+        # the effective MRT (off / measured / 50 % of the limit / direct).
         from services.sizing_service import resolve_mrt
 
         ws["D18"] = resolve_mrt(inp)[0]
@@ -469,7 +469,7 @@ def _coefficient_rows(r: Any) -> list[tuple[Any, Any, Any]]:
 
 
 def _ksla_note(inp: SizingInput) -> str:
-    """FLD-SZ-08: K_SLA is the only reserve; above 1.25 it needs a reason."""
+    """K_SLA is the only reserve; above 1.25 it needs a reason."""
     if inp.sla_reserve_justification:
         return f"Обоснование: {inp.sla_reserve_justification}"
     if inp.sla_reserve_KSLA > 1.25:
@@ -482,7 +482,7 @@ def _fmt_seconds(value: Any) -> str:
 
 
 def _sla_target_row(r: Any) -> tuple[Any, Any, Any]:
-    """FLD-SZ-07: an absent SLA target is stated, with the computed latencies."""
+    """an absent SLA target is stated, with the computed latencies."""
     if r.ttft_sla_target is None and r.e2e_latency_sla_target is None:
         return (
             "Цель SLA",
@@ -494,7 +494,7 @@ def _sla_target_row(r: Any) -> tuple[Any, Any, Any]:
 
 
 def _eta_tp_for_report(inp: SizingInput) -> float:
-    """η_TP folded into the GPU TFLOPS of the workbook (FLD-SZ-11).
+    """η_TP folded into the GPU TFLOPS of the workbook.
 
     The template has no η_TP cell; the API applies η_TP to both compute
     branches, which is the same as scaling peak TFLOPS. Applied only when the

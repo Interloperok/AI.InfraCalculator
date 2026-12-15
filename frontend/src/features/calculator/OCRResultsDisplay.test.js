@@ -86,7 +86,7 @@ describe("OCRResultsDisplay", () => {
     expect(screen.getByText(/16 cores/)).toBeInTheDocument();
   });
 
-  it("names the representative class for a mixed stream (FLD-SZ-21)", () => {
+  it("names the representative class for a mixed stream", () => {
     render(
       <OCRResultsDisplay
         results={{ ...baseGpuResults, representative_class_note: "Класс-образец: «tech_doc»" }}

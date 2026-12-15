@@ -125,7 +125,7 @@ def link_left_at_default(inp: SizingInput, gpu_tp: int) -> bool:
     return inp.eta_tp is None or inp.eta_tp_bw is None
 
 
-# FLD-SZ-05: workload fields whose value is a methodology default, not data.
+# workload fields whose value is a methodology default, not data.
 WORKLOAD_DEFAULT_FIELDS: tuple[tuple[str, str], ...] = (
     ("system_prompt_tokens_SP", "SP — системный промпт, токенов"),
     ("dialog_turns", "N_prp — сообщений в диалоге"),
@@ -138,7 +138,7 @@ WORKLOAD_DEFAULT_FIELDS: tuple[tuple[str, str], ...] = (
 
 
 def methodology_default_fields(inp: SizingInput) -> list[str]:
-    """Workload fields left at the methodology default (FLD-SZ-05)."""
+    """Workload fields left at the methodology default."""
     out = []
     for name, label in WORKLOAD_DEFAULT_FIELDS:
         field = SizingInput.model_fields[name]

@@ -1,4 +1,4 @@
-"""FLD-SZ-04: reasoning tokens (MRT) are off by default.
+"""reasoning tokens (MRT) are off by default.
 
 Before: SizingInput.reasoning_tokens_MRT defaulted to 4096, so a model without
 reasoning was sized with 4096 extra decode tokens per call. In the harness base

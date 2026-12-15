@@ -480,7 +480,7 @@ def list_gpus(
 
 
 def _bandwidth_or_none(gpu_info: dict) -> Optional[float]:
-    """BW_GPU (GB/s) from a catalog row, None when absent or non-numeric (FLD-SZ-09)."""
+    """BW_GPU (GB/s) from a catalog row, None when absent or non-numeric."""
     bw = gpu_info.get("memory_bandwidth_gbs")
     try:
         value = float(bw) if bw is not None else None

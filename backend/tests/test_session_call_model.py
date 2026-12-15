@@ -25,7 +25,7 @@ AGENT = {
     "max_context_window_TSmax": 262144,
     "k_experts": 8,
     "n_experts": 128,
-    # FLD-SZ-09: без устройства MoE калькулятор берёт P_total как верхнюю оценку
+    # без устройства MoE калькулятор берёт P_total как верхнюю оценку
     # чтения весов. Профиль задан детально, как форма выводит из config.json:
     # P_moe = 128 · 94 · 3 · 4096 · 1536 = 227,1 B, P_dense = 235 − 227,1.
     "params_moe": 227.1,
@@ -55,7 +55,7 @@ AGENT = {
     "c_rag_dynamic": 6000,
     "a_tool": 150,
     "eta_cache": 0.5,
-    "rps_per_session_R": 0.0003,  # FLD-SZ-09: было 0.0006 (q > 1 при P_eff(BS))
+    "rps_per_session_R": 0.0003,  # было 0.0006 (q > 1 при P_eff(BS))
     "e2e_latency_sla": 90.0,
 }
 

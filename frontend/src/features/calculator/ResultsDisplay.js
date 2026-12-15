@@ -62,7 +62,7 @@ const fmtThroughput = (v) => {
 const interp = (s, vars) =>
   s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ""));
 
-// FLD-SZ-04: one point of the MRT sensitivity note; a non-ok status is shown
+// one point of the MRT sensitivity note; a non-ok status is shown
 // next to the number (sla_unreachable reports servers before the SLA fit).
 const sensitivityPoint = (results, key, t) => {
   const servers = results.mrt_sensitivity?.[key];
@@ -238,7 +238,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
     results.peak_tpm != null ||
     results.peak_tpm_input != null ||
     results.max_parallel_requests != null;
-  // FLD-SZ-07: no SLA target → state it instead of an empty notifications block.
+  // no SLA target → state it instead of an empty notifications block.
   const slaNotSet = results.ttft_sla_target == null && results.e2e_latency_sla_target == null;
   const calibrationOverrides = results.calibration_overrides || [];
   const defaultFields = results.methodology_default_fields || [];
@@ -496,7 +496,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       </div>
 
-      {/* ── Reasoning tokens (FLD-SZ-04): source + sensitivity ───────── */}
+      {/* ── Reasoning tokens: source + sensitivity ───────── */}
       {results.mrt_note && results.mrt_source && results.mrt_source !== "off" && (
         <div
           data-testid="mrt-note"
@@ -566,7 +566,7 @@ const ResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       )}
 
-      {/* ── Assumptions (FLD-SZ-03/05/11/19/20) ──────────────────────── */}
+      {/* ── Assumptions ──────────────────────── */}
       {showAssumptions && (
         <div
           className="bg-surface border border-border rounded-xl p-4 sm:p-5 shadow-card"

@@ -82,7 +82,7 @@ describe("OCRCalculatorForm", () => {
     expect(screen.getByText(/Number of OCR CPU cores/i)).toBeInTheDocument();
   });
 
-  it("submits the FLD-SZ-17 defaults: η_OCR 0.78, T_handoff 0.02 s", () => {
+  it("submits the OCR defaults: η_OCR 0.78 and T_handoff 0.02 s", () => {
     // before: η_OCR 0.85, T_handoff 0
     const onSubmit = jest.fn();
     render(<OCRCalculatorForm onSubmit={onSubmit} loading={false} />);

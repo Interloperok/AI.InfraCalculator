@@ -26,7 +26,7 @@ C_SAT_DEFAULT = 6.0
 # TTFT per-request overhead (§7.1) — tokenization + proxy + admission
 T_OVERHEAD_DEFAULT = 0.026
 
-# ── Calibration profiles (FLD-SZ-03) ──
+# ── Calibration profiles ──
 # One table of default coefficients per model class, shared by the API, the
 # MCP schema and the web form (frontend/src/data/methodologyDefaults.json is
 # generated from it by scripts/export_methodology_constants.py). The row is
@@ -74,7 +74,7 @@ CALIBRATION_PROFILES: dict[str, dict] = {
 
 
 def calibration_profile_for(data: dict) -> str:
-    """Pick the calibration row for a request (FLD-SZ-03).
+    """Pick the calibration row for a request.
 
     FP8/INT8 weights (1 byte per parameter) → ``fp8``; otherwise a MoE model
     (experts configured or P_active < P_total) → ``moe``; otherwise ``dense``.
@@ -97,20 +97,20 @@ def calibration_profile_for(data: dict) -> str:
     return "dense"
 
 
-# VLM / OCR defaults (Прил. И, FLD-SZ-17) — midpoints of the ranges, an
+# VLM / OCR defaults (Прил. И) — midpoints of the ranges, an
 # assumption until calibrated (И.7). k_spec^VLM stays as is by decision.
 T_OVH_VLM_DEFAULT = 0.12  # T_ovh^VLM, 0.05–0.20 s
 ETA_OCR_DEFAULT = 0.78  # η_OCR, 0.70–0.85
 T_HANDOFF_IN_PROCESS = 0.0  # OCR and the LLM in one process
 T_HANDOFF_REMOTE = 0.02  # separate services, typically 0.01–0.03 s
 
-# Throughput modifiers (§3.1 H-5)
+# Throughput modifiers (§3.1)
 ETA_CACHE_DEFAULT = 0.0
 K_SPEC_DEFAULT = 1.0
 
 # Empirical memory corrections (§3.1, §3.2). Default 1.0 = «без поправки на
 # движок»; the sizing service additionally checks the upper bound of each range
-# and warns when the GPU count per instance changes there (FLD-SZ-14).
+# and warns when the GPU count per instance changes there.
 EMP_MODEL_UPPER = 1.15
 EMP_KV_UPPER = 1.2
 

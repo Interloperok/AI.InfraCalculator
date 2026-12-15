@@ -82,7 +82,7 @@ class TestQuantization:
         )
 
     def test_methodology_defaults_export_in_sync(self):
-        """FLD-SZ-03: form defaults come from the same constants as API/MCP."""
+        """form defaults come from the same constants as API/MCP."""
         from scripts.export_methodology_constants import DEFAULTS_TARGET, render_defaults
 
         assert DEFAULTS_TARGET.read_text(encoding="utf-8") == render_defaults(), (

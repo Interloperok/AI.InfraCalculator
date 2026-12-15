@@ -97,13 +97,13 @@ class SizingInput(BaseModel):
         default=0,
         description=(
             "Токены рассуждений на вызов (MRT), заданные напрямую. По умолчанию 0 "
-            "(рассуждений нет). Игнорируется, если задан reasoning_enabled (FLD-SZ-04)."
+            "(рассуждений нет). Игнорируется, если задан reasoning_enabled."
         ),
     )
     reasoning_enabled: Optional[bool] = Field(
         default=None,
         description=(
-            "h_think: рассуждения выкл/вкл (FLD-SZ-04). false → MRT = 0; true → MRT по "
+            "h_think: рассуждения выкл/вкл. false → MRT = 0; true → MRT по "
             "замеру (reasoning_measured_tokens) или 50 % лимита reasoning_limit_tokens как "
             "допущение. Не задано → используется reasoning_tokens_MRT как есть."
         ),
@@ -409,12 +409,12 @@ class SizingInput(BaseModel):
     )
     eta_cache: confloat(ge=0.0, le=1.0) = Field(
         default=ETA_CACHE_DEFAULT,
-        description="Доля prefill из prefix-cache (§3.1 H-5). "
+        description="Доля prefill из prefix-cache (§3.1). "
         "Чат: 0.3-0.5; RAG: 0.1-0.3; агент: 0.5-0.8.",
     )
     k_spec: confloat(ge=1.0) = Field(
         default=K_SPEC_DEFAULT,
-        description="Speculative decoding multiplier (§3.1 H-5). "
+        description="Speculative decoding multiplier (§3.1). "
         "1.0 = выкл; EAGLE-3: 1.8-2.5; MTP: 1.5-1.8.",
     )
     th_prefill_empir: Optional[confloat(gt=0)] = Field(
@@ -505,7 +505,7 @@ class SizingInput(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _apply_calibration_profile(cls, data: Any) -> Any:
-        """FLD-SZ-03: fill unset coefficients from the row for the model class."""
+        """fill unset coefficients from the row for the model class."""
         if not isinstance(data, dict):
             return data
         profile = data.get("calibration_profile") or calibration_profile_for(data)
@@ -521,7 +521,7 @@ class SizingInput(BaseModel):
 
     @model_validator(mode="after")
     def _validate_reasoning(self) -> "SizingInput":
-        """FLD-SZ-04: reasoning on needs a limit or a measured average."""
+        """reasoning on needs a limit or a measured average."""
         if (
             self.reasoning_enabled
             and self.reasoning_limit_tokens is None
@@ -550,7 +550,7 @@ class SizingInput(BaseModel):
         return self
 
     def is_moe_model(self) -> bool:
-        """True for a Mixture-of-Experts model (FLD-SZ-10: EP is MoE-only)."""
+        """True for a Mixture-of-Experts model. Expert parallelism applies only to MoE."""
         if self.n_experts is not None and self.n_experts > 1:
             return True
         if self.params_moe is not None and self.params_moe > 0:
@@ -804,7 +804,7 @@ class SizingOutput(BaseModel):
     p_effective_used: Optional[float] = Field(
         default=None,
         description="P_effective(BS_real) — эффективное число параметров для memory traffic "
-        "(§6.1 H-7). Вычислено при сошедшемся BS_real. Для MoE: "
+        "(§6.1). Вычислено при сошедшемся BS_real. Для MoE: "
         "P_dense + P_moe·[1−(1−k/N)^BS]. Для dense: = p_active_used.",
     )
     is_moe_detailed: bool = Field(
@@ -872,7 +872,7 @@ class SizingOutput(BaseModel):
     )
     th_dec_mem: Optional[float] = Field(
         default=None,
-        description="Memory-bandwidth-bound предел throughput decode (tokens/sec, §6.1 H-7). "
+        description="Memory-bandwidth-bound предел throughput decode (tokens/sec, §6.1). "
         "None если bw_gpu не известен (см. mode_decode_bound).",
     )
     mode_decode_bound: Optional[str] = Field(
@@ -1107,7 +1107,7 @@ class SizingOutput(BaseModel):
         None, description="Рекомендации при невыполнении SLA (Приложение Б)"
     )
 
-    # ── FLD-SZ-04: reasoning tokens (MRT) ──
+    # ── reasoning tokens (MRT) ──
     mrt_effective: Optional[float] = Field(
         default=None, description="MRT, применённый в расчёте (токены рассуждений на вызов)"
     )
@@ -1144,7 +1144,7 @@ class SizingOutput(BaseModel):
     peak_user_rpm: Optional[float] = Field(
         default=None,
         description="Пиковые запросы пользователей в минуту = S_sim × R × K_SLA × 60, "
-        "без P_par и K_calls (FLD-SZ-20). Рядом с peak_rpm (обращения к модели): "
+        "без P_par и K_calls. Рядом с peak_rpm (обращения к модели): "
         "например, 150 и 750 при P_par 5.",
     )
     peak_rpm: float = Field(
@@ -1362,7 +1362,7 @@ class AutoOptimizeInput(BaseModel):
         default=0, description="Токены рассуждений (MRT) напрямую; по умолчанию 0"
     )
     reasoning_enabled: Optional[bool] = Field(
-        default=None, description="Рассуждения выкл/вкл (FLD-SZ-04), см. SizingInput"
+        default=None, description="Рассуждения выкл/вкл, см. SizingInput"
     )
     reasoning_limit_tokens: Optional[confloat(gt=0)] = Field(
         default=None, description="MRT_max: лимит токенов рассуждений"
@@ -1792,7 +1792,7 @@ class VLMSizingOutput(BaseModel):
     representative_class_note: Optional[str] = Field(
         default=None,
         description="Какой класс документов взят за образец для Th_pool^eff и почему "
-        "(Прил. И.8, FLD-SZ-21). None — один класс.",
+        "(Прил. И.8). None — один класс.",
     )
     th_pool_eff_tokens_per_sec_per_gpu: Optional[float] = Field(
         default=None,
@@ -2056,7 +2056,7 @@ class OCRSizingInput(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _default_t_handoff(cls, data: Any) -> Any:
-        """FLD-SZ-17: T_handoff 0 in one process, otherwise 0.02 s."""
+        """T_handoff 0 in one process, otherwise 0.02 s."""
         if isinstance(data, dict) and data.get("t_handoff") is None:
             data = dict(data)
             data["t_handoff"] = (
@@ -2218,7 +2218,7 @@ class OCRSizingOutput(BaseModel):
     representative_class_note: Optional[str] = Field(
         default=None,
         description="Какой класс документов взят за образец для Th_pool^eff и почему "
-        "(Прил. И.8, FLD-SZ-21). None — один класс.",
+        "(Прил. И.8). None — один класс.",
     )
     th_pool_eff_tokens_per_sec_per_gpu: Optional[float] = Field(
         default=None,

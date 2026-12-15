@@ -1,4 +1,4 @@
-"""PR-D: FLD-SZ-01/03/05/06/07/08/11/15/17/19/20/21.
+"""Допущения расчёта в выдаче и отчёте.
 
 Each test states the behaviour before the change in a comment.
 """
@@ -33,7 +33,7 @@ def _base(**kw):
     return data
 
 
-# ── FLD-SZ-03: one calibration source, rows dense / MoE / FP8 ──
+# ── one calibration source, rows dense / MoE / FP8 ──
 
 
 class TestCalibrationProfiles:
@@ -76,7 +76,7 @@ class TestCalibrationProfiles:
         assert set(r.calibration_overrides) == {"eta_prefill", "eta_decode", "saturation_coeff_C"}
 
 
-# ── FLD-SZ-11: η_TP by interconnect, only when TP group > 1 GPU ──
+# ── η_TP by interconnect, only when TP group > 1 GPU ──
 
 
 class TestEtaTp:
@@ -117,7 +117,7 @@ class TestEtaTp:
         assert nvlink.th_prefill == pytest.approx(ideal.th_prefill * 0.8, rel=1e-6)
 
 
-# ── FLD-SZ-20: user RPM and LLM RPM are separate ──
+# ── user RPM and LLM RPM are separate ──
 
 
 class TestPeakRpm:
@@ -132,7 +132,7 @@ class TestPeakRpm:
         assert r.peak_user_rpm == pytest.approx(3750, rel=1e-6)
 
 
-# ── FLD-SZ-05: workload fields left at the default are listed ──
+# ── workload fields left at the default are listed ──
 
 
 class TestDefaultFields:
@@ -149,7 +149,7 @@ class TestDefaultFields:
         assert not any(f.startswith("SP") for f in r.methodology_default_fields)
 
 
-# ── FLD-SZ-17 / FLD-SZ-21: VLM / OCR defaults and the representative class ──
+# ── VLM / OCR defaults and the representative class ──
 
 
 class TestVlmOcrDefaults:
@@ -170,7 +170,7 @@ class TestVlmOcrDefaults:
         assert same.t_handoff_used == 0.0
 
 
-# ── Report: «Допущения расчёта» block (SZ-07/08/11/19/20/05) ──
+# ── Report: «Допущения расчёта» block  ──
 
 
 def _api_sheet(data):

@@ -329,7 +329,7 @@ def calc_p_effective(p_dense, p_moe, n_experts, k_experts, bs_real=1):
     For MoE at BS = 1 about k/N_experts experts are covered; for large
     BS the statistical coverage approaches the full sum (P_dense + P_moe).
 
-    Used in the memory-bandwidth-bound decode formula (§6.1 H-7) —
+    Used in the memory-bandwidth-bound decode formula (§6.1) —
     reflects the actual weight volume read from memory per forward
     pass of a batch.
     """
@@ -471,7 +471,7 @@ def calc_th_decode_mem(
     k_kv=1.0,
 ):
     """
-    Section 6.1 (Раздел 6.1) H-7 — memory-bandwidth-bound decode throughput (tokens/sec).
+    Section 6.1 (Раздел 6.1) — memory-bandwidth-bound decode throughput (tokens/sec).
 
     Th_dec_mem(n) = (BW_inst × 10⁹ × η_mem)
                   / (P_eff(n) × 10⁹ × B_quant

@@ -278,7 +278,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     )
     # Прил. В.4.3: параллельные ветви одного запроса учитываются как сессии
     # (память и batch); K_calls остаётся числом последовательных вызовов.
-    Ssim_users = Ssim  # user sessions, before P_par (FLD-SZ-20: user RPM)
+    Ssim_users = Ssim  # user sessions, before P_par
     Ssim = Ssim * inp.parallel_branches_P
 
     # ── Section 2.2: T — total request+response length in tokens ──
@@ -382,7 +382,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     )
 
     # ── Section 4.4: concurrent sessions and Kbatch ──
-    # KV-cache sharding under TP — methodology §4.4 H-6:
+    # KV-cache sharding under TP — methodology §4.4:
     #   - MLA (DeepSeek V2/V3/R1): latent c_t^KV replicated on every TP rank,
     #     so per-instance session memory = M_KV · GPUcount_inst.
     #     S_TP = floor(kv_free_inst / (GPUcount_inst · M_KV))
@@ -408,7 +408,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
 
     S_TP_base = _s_tp(kv_free_base, GPUcount_model)
 
-    # ── Прил. Г.8 (FLD-SZ-10): PP / EP ──
+    # ── Прил. Г.8: PP / EP ──
     # GPU на экземпляр = TP·PP, TP = Z·TP_min. При PP > 1 веса делятся по
     # стадиям, поэтому память под KV — по суммарной памяти всех TP·PP GPU;
     # KV тоже делится по слоям, шардинг/репликация по головам остаётся
@@ -480,7 +480,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         and inp.k_experts > 0
     )
 
-    # FLD-SZ-09: MoE known only by P_total / P_active (no expert layout) — the
+    # MoE known only by P_total / P_active (no expert layout) — the
     # weights actually read per decode step are unknown, so the memory-bound
     # branches use P_total as an upper bound. FPS (compute) still uses P_active.
     is_moe = (
@@ -532,14 +532,14 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
 
     # ── §Г (P11): Apply η_TP to nominal compute throughput branches ──
     # Communication overhead reduces effective throughput at TP > 1.
-    # η_TP = 1 with one GPU per instance (FLD-SZ-11). Measured Th_empir
+    # η_TP = 1 with one GPU per instance. Measured Th_empir
     # replaces the analytical branch, so η_TP never touches it. Scales the per-instance
     # compute branch for decode (th_dec_analyt). Prefill compute branch
     # (th_pf_compute_branch) is scaled later, after engine_mode resolves
-    # the compute formula in §6.1 H-8/H-9.
+    # the compute formula in §6.1.
     th_dec_analyt = th_dec_analyt * eta_tp_used
 
-    # ── §6.1 H-7: Memory-bandwidth-bound decode (P1) — resolve bw_gpu ──
+    # ── §6.1: Memory-bandwidth-bound decode (P1) — resolve bw_gpu ──
     bw_gpu = inp.bw_gpu_gbs
     if bw_gpu is None and inp.gpu_id:
         catalog_bw = lookup_gpu_bandwidth_gbs(inp.gpu_id)
@@ -833,7 +833,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     state_calc_d = _make_state("calc", lam_nom * K_SLA)
     state_nom_d = _make_state("nom", lam_nom)
 
-    # FLD-SZ-09: BW_GPU is a physical input. Without it the memory-bound
+    # BW_GPU is a physical input. Without it the memory-bound
     # branches are skipped and the result is optimistic (compute-only); it is
     # kept as a preliminary estimate but marked "incomplete data, not for budget".
     bw_missing = bw_gpu is None
@@ -915,7 +915,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
         feasible = th_pf > 0 and th_dec > 0 and NcountTP > 0
         sla_passed = all(checks) and feasible
 
-    # FLD-SZ-09: with incomplete data a "pass" is not reliable (the estimate is
+    # with incomplete data a "pass" is not reliable (the estimate is
     # optimistic) — do not report it as passed. A failure stays a failure.
     sla_check_blocked = False
     if incomplete and checks:
@@ -1085,7 +1085,7 @@ def _run_sizing_core(inp: SizingInput) -> SizingOutput:
     # See models.SizingOutput field docstrings for formula details.
     # Methodology §9: every LLM call (K_calls per user request) carries the
     # input SL_pf (conservative per-call peak) and generates T_dec tokens.
-    # FLD-SZ-20: user requests vs LLM calls. Ssim already includes P_par, so
+    # user requests vs LLM calls. Ssim already includes P_par, so
     # Ssim·R·K_SLA·60 is the rate of parallel branches (first-wave LLM calls),
     # not of user requests; the user rate is taken before P_par.
     peak_user_rpm_val = Ssim_users * inp.rps_per_session_R * inp.sla_reserve_KSLA * 60.0

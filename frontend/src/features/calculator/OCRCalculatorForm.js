@@ -91,7 +91,7 @@ const DEFAULTS = {
   sla_page: 5.0,
   pipeline: "ocr_gpu",
   r_ocr_gpu: 8.0,
-  // FLD-SZ-17: range midpoints, assumptions until measured (Прил. И).
+  // range midpoints, assumptions until measured (Прил. И).
   eta_ocr: 0.78,
   r_ocr_core: 0.5,
   n_ocr_cores: 8,

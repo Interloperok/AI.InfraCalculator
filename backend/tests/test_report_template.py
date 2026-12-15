@@ -112,7 +112,7 @@ def test_calibration_uses_instance_bandwidth_and_kv_factor():
         assert "Inputs!D28" not in formula
     text = " ".join(str(cal[c].value) for c in ("A17", "A25", "B12", "B25", "B26", "D26"))
     assert "η_core" not in text
-    assert "H-6" not in text
+    assert not re.search(r"\bH-\d+", text)
     assert "η_mem" in str(cal["A25"].value)
 
 

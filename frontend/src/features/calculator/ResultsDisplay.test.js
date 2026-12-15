@@ -278,7 +278,7 @@ describe("ResultsDisplay", () => {
     expect(banner).toHaveTextContent("Result is sensitive to inputs");
     expect(banner).toHaveTextContent("0.08");
     expect(screen.getByTestId("sizing-status-extra")).toHaveTextContent("Low memory per instance");
-    expect(banner).not.toHaveTextContent(/FLD-SZ|MET-0|§/);
+    expect(banner).not.toHaveTextContent(/[A-Z]{2,}-[A-Z]{2,}|§/);
 
     fireEvent.click(screen.getByRole("button", { name: "Compute Path" }));
     const block = screen.getByTestId("batch-limit-block");

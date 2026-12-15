@@ -259,7 +259,7 @@ const VLMResultsDisplay = ({ results, loading, error, inputData }) => {
         </div>
       </div>
 
-      {/* FLD-SZ-21: which class stands in for the mixed stream */}
+      {/* which class stands in for the mixed stream */}
       {results.representative_class_note && (
         <div
           className="rounded-lg border border-border bg-elevated px-4 py-3 text-sm text-fg"

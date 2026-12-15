@@ -1,6 +1,6 @@
-"""FLD-SZ-09 и FLD-SZ-14: неполные физические входы и чувствительность к EMP.
+"""Неполные физические входы и чувствительность к EMP.
 
-Базовый сценарий проверки FLD-SZ: 800 пользователей, K_pen = K_sim = 1,
+Базовый сценарий: 800 пользователей, K_pen = K_sim = 1,
 dense 32,8B BF16 (L 64, H 5120, N_kv 8, heads 40, head_dim 128, окно 32768),
 H100 SXM 80 ГБ ×8, 989 TFLOPS, BW 3350 ГБ/с, MRT 0 → 17 серверов, статус ok.
 """
@@ -35,7 +35,7 @@ def _run(**kw):
     return run_sizing(SizingInput(**{**BASE, **kw}))
 
 
-# ── FLD-SZ-09: BW_GPU — обязательный физический вход ──
+# ── BW_GPU — обязательный физический вход ──
 
 
 def test_base_scenario_complete_data_is_ok():
@@ -45,7 +45,7 @@ def test_base_scenario_complete_data_is_ok():
 
 
 def test_missing_bw_marks_incomplete_data_instead_of_ok():
-    # Сценарий 2 FLD-SZ-09: SP 300, 1 ход, R 0,05, 3000 польз.
+    # Сценарий 2 SP 300, 1 ход, R 0,05, 3000 польз.
     s2 = dict(system_prompt_tokens_SP=300, dialog_turns=1, rps_per_session_R=0.05)
     full = _run(internal_users=3000, **s2)
     nobw = _run(internal_users=3000, bw_gpu_gbs=None, **s2)
@@ -117,7 +117,7 @@ def test_dense_is_not_moe_upper_bound():
     assert _run().moe_upper_bound_used is False
 
 
-# ── FLD-SZ-14: N_kv без молчаливого дефолта 32, EMP на верхней границе ──
+# ── N_kv без молчаливого дефолта 32, EMP на верхней границе ──
 
 
 def test_num_kv_heads_is_required():
@@ -174,7 +174,7 @@ def test_emp_upper_bound_reports_unfit_model():
 
 
 def test_auto_optimize_takes_bw_from_catalog_row() -> None:
-    """FLD-SZ-09: auto mode passes the catalog BW_GPU to every candidate, so a
+    """auto mode passes the catalog BW_GPU to every candidate, so a
     GPU with known bandwidth is not reported as incomplete_data."""
     from models import AutoOptimizeInput
     from services.auto_optimize_service import auto_optimize

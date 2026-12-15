@@ -13,7 +13,7 @@ jest.mock("../../services/api", () => ({
   probeHuggingFace: pending,
 }));
 
-// FLD-SZ-14: N_kv has no default, so tests that submit supply it explicitly.
+// N_kv has no default, so tests that submit supply it explicitly.
 const renderForm = ({ appliedConfig, ...props } = {}) => {
   const onSubmit = jest.fn();
   render(

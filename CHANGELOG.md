@@ -852,7 +852,7 @@ reasoning tokens that haven't been generated yet).
 
 #### P1: Memory-bandwidth-bound decode
 
-Implements §6.1 H-7 from methodology v3:
+Implements §6.1 from methodology v3:
 `Th_dec = min(Th_dec^compute, Th_dec^mem)`.
 
 **Added:**

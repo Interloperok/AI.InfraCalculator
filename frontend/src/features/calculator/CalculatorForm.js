@@ -218,7 +218,7 @@ const SectionTooltip = ({ text }) => {
 // ── Agentic / RAG / Tool-use architecture presets (Appendix В.6 / Table В.1) ──
 // Each preset sets all agentic input fields (k_calls, sp_tools, c_rag_static
 // + c_rag_dynamic, a_tool, parallel_branches_P) so switching presets never
-// leaves a stale value behind (FLD-SZ-12). Numbers chosen at the typical midpoint of the
+// leaves a stale value behind. Numbers chosen at the typical midpoint of the
 // methodology's recommended range. Reasoning_MRT stays in the Token Budget
 // section since it overlaps with non-agentic reasoning workloads.
 const AGENTIC_PRESETS = [
@@ -726,7 +726,7 @@ const INITIAL_FORM_DATA = {
   system_prompt_tokens_SP: 1000,
   user_prompt_tokens_Prp: 200,
   reasoning_tokens_MRT: 0,
-  // FLD-SZ-04: reasoning off by default; on → limit (+ optional measured average).
+  // reasoning off by default; on → limit (+ optional measured average).
   reasoning_enabled: false,
   reasoning_limit_tokens: null,
   reasoning_measured_tokens: null,
@@ -744,7 +744,7 @@ const INITIAL_FORM_DATA = {
   // P_par — parallel branches of one request (Appendix В.4.3), e.g. CoT-SC
   // sample paths. Each branch counts as a session; K_calls is sequential only.
   parallel_branches_P: 1,
-  // Prefix-cache hit fraction (§3.1 H-5). 0.3 = conservative default for
+  // Prefix-cache hit fraction (§3.1). 0.3 = conservative default for
   // vLLM/SGLang automatic prefix caching (system prompt + tool defs reuse).
   // Adjust higher (0.5–0.8) for stable agent system prompts, lower (0.1) for
   // RAG with highly variable contexts.
@@ -760,7 +760,7 @@ const INITIAL_FORM_DATA = {
   hidden_size_H: 4096,
 
   // KV-cache (Section 3.2)
-  // FLD-SZ-14: no silent default — filled from the model's config.json /
+  // no silent default — filled from the model's config.json /
   // curated catalog, otherwise the user must enter it (validated on submit).
   num_kv_heads: null,
   num_attention_heads: 32,
@@ -775,7 +775,7 @@ const INITIAL_FORM_DATA = {
   gpus_per_server: 8,
   kavail: 0.9,
   tp_multiplier_Z: 1,
-  // FLD-SZ-03: calibration comes from the same constants as the API and MCP
+  // calibration comes from the same constants as the API and MCP
   // (backend core/methodology_constants.py → data/methodologyDefaults.json).
   saturation_coeff_C: DENSE_CALIBRATION.saturation_coeff_C,
 
@@ -2172,7 +2172,7 @@ const CalculatorForm = ({
             0.05,
             formData.eta_cache,
             "",
-            "Fraction of prefill served from prefix-cache (§3.1 H-5). 0 = no caching. 0.3 = vLLM/SGLang auto prefix-cache default. 0.5–0.8 for stable agent prompts. 0.1–0.3 for RAG with variable context.",
+            "Fraction of prefill served from prefix-cache (§3.1). 0 = no caching. 0.3 = vLLM/SGLang auto prefix-cache default. 0.5–0.8 for stable agent prompts. 0.1–0.3 for RAG with variable context.",
           )}
 
           {/* Effective values preview */}

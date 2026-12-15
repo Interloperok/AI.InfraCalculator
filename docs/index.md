@@ -21,7 +21,7 @@ This directory contains the current project documentation set.
 - `docs/adr/0001-toolchain-standardization.md` — ADR for Python 3.14 + uv + pyproject standard.
 - `docs/baseline-inventory.md` — baseline repository inventory before refactoring.
 - `docs/ROADMAP.md` — planned calculator features (section «Запланировано»).
-- `docs/reviews/2026-12-sizing-decisions.md` — FLD-SZ findings: decision → calculator change (PR) → status.
+- `docs/reviews/2026-12-sizing-decisions.md` — decision → calculator change (PR) → status.
 
 ## Quick references
 
