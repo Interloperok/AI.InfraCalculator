@@ -1101,47 +1101,167 @@ def calc_t_llm_target(sla_page, t_ocr, t_handoff=0.0):
     return sla_page - t_ocr - t_handoff
 
 
-# ── P9c: Batch-mode sizing (Приложение И.5) ──
+# ── P9c: Batch-mode sizing ──
 
 
-def calc_n_gpu_batch(d_pages, t_page_at_bs_max, w_seconds, eta_batch):
+def calc_replica_page_rate(n, t_page, th_pf_instance, sl_pf_eff):
     """
-    Appendix И.5 (Приложение И.5) — GPUs in the batch pool for window processing.
+    Pages per second of one replica at concurrency ``n``.
 
-    N_GPU^stage,batch = ⌈ D · t_page^stage / (W · η_batch) ⌉
+    min(n / t_page(n), Th_pf(n − 1) / SL_pf_eff)
 
-    Where:
-      D — pages to process per window (pages/window)
-      t_page^stage — per-page time at BS = BS_max (steady-state, no SLA)
-      W — window length (seconds, typically 28800 for an 8-hour night window)
-      η_batch — utilization in batch mode (0.85-0.95)
+    ``t_page(n)`` is the time until one page finishes while the replica
+    keeps ``n`` pages in flight, so the replica completes ``n`` pages in
+    that time. ``th_pf_instance`` is the instance-level prefill throughput
+    already evaluated at concurrency ``n − 1`` (tokens/s, not divided by
+    the number of calls). The second term is the ceiling when prefill is
+    limited by memory. It does not apply when there is no prefill work
+    (``sl_pf_eff <= 0``).
 
-    Returns math.inf on invalid inputs (caller must detect).
+    Returns 0 when this concurrency cannot be served.
     """
-    if w_seconds <= 0 or eta_batch <= 0:
+    if n <= 0 or not math.isfinite(t_page) or t_page <= 0:
+        return 0.0
+    session_rate = n / t_page
+    if sl_pf_eff <= 0:
+        return session_rate
+    if not math.isfinite(th_pf_instance) or th_pf_instance <= 0:
+        return 0.0
+    return min(session_rate, th_pf_instance / sl_pf_eff)
+
+
+def calc_batch_x_lim(page_rates):
+    """
+    Best pages/s of one replica over the concurrency grid.
+
+    X_lim = max over 1 ≤ n ≤ BS_max of ``calc_replica_page_rate``.
+    Returns 0 when no concurrency can be served.
+    """
+    best, _n = calc_batch_x_lim_at((i + 1, rate) for i, rate in enumerate(page_rates))
+    return best
+
+
+def calc_batch_x_lim_at(indexed_rates):
+    """
+    Best pages/s of one replica and the concurrency where it is reached.
+
+    Accepts ``(n, page_rate)`` pairs. On a tie the smaller concurrency is kept.
+    Returns ``(0.0, None)`` when no concurrency can be served.
+    """
+    best = 0.0
+    best_n = None
+    for n, rate in indexed_rates:
+        if rate is None or not math.isfinite(rate) or rate <= best:
+            continue
+        best = rate
+        best_n = n
+    return best, best_n
+
+
+def _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica):
+    """
+    Pages/s of one replica.
+
+    General form: the caller passes ``pages_per_sec_per_replica`` (X_lim).
+    Simple form, used when that argument is omitted: X = BS_max / t_page(BS_max).
+    That is exact when the page rate does not fall as the batch grows and the
+    prefill ceiling does not bind, so the maximum is at BS_max.
+
+    Returns None when the rate is unusable.
+    """
+    if pages_per_sec_per_replica is not None:
+        rate = pages_per_sec_per_replica
+    else:
+        if bs_max <= 0 or not math.isfinite(t_page_at_bs_max) or t_page_at_bs_max <= 0:
+            return None
+        rate = bs_max / t_page_at_bs_max
+    if not math.isfinite(rate) or rate <= 0:
+        return None
+    return rate
+
+
+def calc_n_gpu_batch(
+    d_pages,
+    t_page_at_bs_max,
+    w_seconds,
+    eta_batch,
+    bs_max,
+    gpus_per_replica,
+    pages_per_sec_per_replica=None,
+):
+    """
+    GPUs in a batch pool that must finish ``d_pages`` inside the window.
+
+    N_GPU = gpus_per_replica · ⌈ D / (W · η_batch · X) ⌉
+
+    ``bs_max`` and ``gpus_per_replica`` are required. There is no default
+    that would size the pool as one page on one GPU.
+
+    X is pages per second of one replica (see ``_batch_pages_per_replica``).
+    GPUs are added in whole replicas: the ceiling is on the replica count,
+    then multiplied by the GPUs of one replica.
+
+    The simple form is the same expression with X = BS_max / t_page(BS_max):
+
+    N_GPU = gpus_per_replica · ⌈ D · t_page(BS_max) / (BS_max · W · η_batch) ⌉
+
+    A caller that really has one page on one GPU (the OCR pool, where
+    ``t_page`` is already seconds per page per GPU) passes ``bs_max=1``
+    and ``gpus_per_replica=1`` itself.
+
+    Returns math.inf on invalid inputs (caller must detect) and 0 when
+    there are no pages to process.
+    """
+    if w_seconds <= 0 or eta_batch <= 0 or gpus_per_replica <= 0 or bs_max <= 0:
         return math.inf
-    if t_page_at_bs_max == float("inf") or t_page_at_bs_max <= 0:
+    pages_per_sec = _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica)
+    if pages_per_sec is None:
         return math.inf
     if d_pages <= 0:
         return 0
-    return math.ceil(d_pages * t_page_at_bs_max / (w_seconds * eta_batch))
+    replicas = math.ceil(d_pages / (w_seconds * eta_batch * pages_per_sec))
+    return int(gpus_per_replica) * replicas
 
 
-def calc_window_sufficient(w_seconds, d_pages, t_page_at_bs_max, n_gpu_online, eta_batch):
+def calc_window_sufficient(
+    w_seconds,
+    d_pages,
+    t_page_at_bs_max,
+    n_gpu_online,
+    eta_batch,
+    bs_max,
+    gpus_per_replica,
+    pages_per_sec_per_replica=None,
+):
     """
-    Appendix И.1 (Приложение И.1) — sufficiency of window W for batch load on the online pool.
+    Whether window W is long enough for the batch load on the online pool.
 
-    W ≥ D · t_page^stage / (N_GPU^stage,online · η_batch)
+    W ≥ D · gpus_per_replica / (N_GPU_online · X · η_batch)
 
-    If satisfied — batch load fits on the online pool without additional
-    GPUs. Otherwise a separate batch pool or window/D adjustments are
-    needed.
+    ``bs_max`` and ``gpus_per_replica`` are required, same as
+    ``calc_n_gpu_batch``. X is the same pages/s per replica. With the
+    simple form X = BS_max / t_page(BS_max) this is
+
+    W ≥ D · t_page(BS_max) · gpus_per_replica / (BS_max · N_GPU_online · η_batch)
+
+    True when the online pool finishes D pages inside the window. False when
+    the pool, the rate, or the window is unusable.
     """
-    if n_gpu_online <= 0 or eta_batch <= 0 or w_seconds <= 0:
+    if (
+        n_gpu_online <= 0
+        or eta_batch <= 0
+        or w_seconds <= 0
+        or gpus_per_replica <= 0
+        or bs_max <= 0
+    ):
         return False
-    if t_page_at_bs_max == float("inf") or t_page_at_bs_max <= 0:
+    pages_per_sec = _batch_pages_per_replica(t_page_at_bs_max, bs_max, pages_per_sec_per_replica)
+    if pages_per_sec is None:
         return False
-    required_w = d_pages * t_page_at_bs_max / (n_gpu_online * eta_batch)
+    if d_pages <= 0:
+        return True
+    replicas_online = n_gpu_online / gpus_per_replica
+    required_w = d_pages / (replicas_online * pages_per_sec * eta_batch)
     return w_seconds >= required_w
 
 

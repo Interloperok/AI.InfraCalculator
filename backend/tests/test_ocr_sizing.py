@@ -242,6 +242,9 @@ class TestOCRBatchMode:
     def test_no_batch_inputs_leaves_batch_fields_none(self):
         result = run_ocr_sizing(OCRSizingInput(**BASELINE_OCR_GPU))
         assert result.t_page_llm_at_bs_max is None
+        assert result.x_lim_llm is None
+        assert result.bs_at_x_lim_llm is None
+        assert result.n_repl_llm_batch is None
         assert result.n_gpu_llm_batch is None
         assert result.n_gpu_total_batch is None
         assert result.window_sufficient is None
@@ -292,6 +295,25 @@ class TestOCRBatchMode:
         }
         result = run_ocr_sizing(OCRSizingInput(**data))
         assert result.window_sufficient is False
+
+    def test_llm_batch_pool_counts_pages_in_flight(self):
+        # OCR rate is already pages/s/GPU, so that pool stays at 1 GPU.
+        # The LLM pool previously counted one page at a time (12 GPUs).
+        data = {
+            **BASELINE_OCR_GPU,
+            "mode": "combined",
+            "D_pages": 10_000.0,
+            "W_seconds": 28800.0,
+            "eta_batch": 0.9,
+        }
+        result = run_ocr_sizing(OCRSizingInput(**data))
+        assert result.n_gpu_ocr_batch == 1
+        assert result.n_repl_llm_batch == 1
+        assert result.n_gpu_llm_batch == result.n_repl_llm_batch * result.gpus_per_instance
+        assert result.bs_at_x_lim_llm == result.s_tp_z
+        assert result.x_lim_llm is not None
+        assert result.n_gpu_total_batch == 2
+        assert result.window_sufficient is True
 
     def test_unknown_mode_fails(self):
         data = {**BASELINE_OCR_GPU, "mode": "alien"}
