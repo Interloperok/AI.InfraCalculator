@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "AI Server Calculator Maintainers" }]
 dependencies = [
   "apscheduler==3.11.3",
-  "fastapi==0.165.0",
+  "fastapi==0.165.2",
   # Pinned >=6.1.0 to avoid CVE-2026-41066 (lxml 6.0.x XML external entity).
   "lxml>=6.1.1",
   "mcp>=2,<3",
@@ -29,7 +29,7 @@ dependencies = [
 dev = [
   "coverage==7.18.0",
   "httpx==0.29.0",
-  "hypothesis==6.170.24",
+  "hypothesis==6.170.32",
   "mypy==2.4.1",
   # Transitive via pytest; pinned >=2.20.0 to avoid CVE-2026-4539.
   "pygments>=2.20.0",
